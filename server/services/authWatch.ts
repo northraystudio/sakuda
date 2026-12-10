@@ -60,7 +60,7 @@ export function fetchAuthStatus(localhostAlias: string | undefined): AuthCheckSe
 
 /** Reads at most `maxBytes` of the body and drops the rest unread. The
  * request's signal also bounds this read. */
-async function readBodyHead(res: Response, maxBytes: number): Promise<string> {
+export async function readBodyHead(res: Response, maxBytes: number): Promise<string> {
   const reader = res.body?.getReader()
   if (!reader) return ''
   const chunks: Uint8Array[] = []
@@ -87,6 +87,13 @@ export interface AuthWatchOptions {
   now: () => Date
   /** Called at most once, with the first rejection seen. */
   onLost: (lost: ScanAuthLost) => void
+  /** The headers to check with, read at every check; defaults to the site's.
+   * A scan that refreshes its token passes the refreshed ones. */
+  headers?: () => Header[]
+  /** Tries to win the login back after a rejection (a token refresh);
+   * resolves true when it may have, and the check is then sent once more
+   * before the login is recorded as lost. */
+  recover?: () => Promise<boolean>
 }
 
 export interface AuthWatch {
@@ -97,7 +104,7 @@ export interface AuthWatch {
 /**
  * Checks the site's login now and then every `intervalMs` until stopped or
  * until the first rejection (401/403), which is reported once through
- * `onLost`. A check that fails to get an answer (timeout, connection error)
+ * `onLost` — after `recover`, when given, failed to win the login back. A check that fails to get an answer (timeout, connection error)
  * is logged and retried on the next tick — it says nothing about the login.
  * Returns null when the site has no auth check configured.
  */
@@ -110,12 +117,14 @@ export function startAuthWatch(o: AuthWatchOptions): AuthWatch | null {
   let inFlight: Promise<void> = Promise.resolve()
   let stopped = false
 
-  const check = async (): Promise<void> => {
+  const headers = o.headers ?? (() => o.site.headers)
+
+  const check = async (afterRecovery = false): Promise<void> => {
     let answer: AuthCheckAnswer
     try {
       answer = await o.config.send(
         url,
-        o.site.headers,
+        headers(),
         AbortSignal.any([ac.signal, AbortSignal.timeout(AUTH_CHECK_TIMEOUT_MS)]),
       )
     } catch (e) {
@@ -130,6 +139,15 @@ export function startAuthWatch(o: AuthWatchOptions): AuthWatch | null {
     if (stopped) return
     const { status } = answer
     if (isLoginRejected(status)) {
+      if (!afterRecovery && o.recover) {
+        o.logger.info(
+          { operation: 'authCheck', path, status },
+          'login rejected; refreshing the token before calling it lost',
+        )
+        const recovered = await o.recover()
+        if (stopped) return
+        if (recovered) return check(true)
+      }
       stopped = true
       if (answer.bodyReadError)
         o.logger.warn(

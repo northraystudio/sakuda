@@ -18,14 +18,26 @@ export interface NewFinding {
   raw: Record<string, unknown>
 }
 
+/** A scan's refreshed auth header, for an engine whose single run can
+ * outlast the access token (ZAP): it re-reads the file on every request. */
+export interface LiveAuth {
+  /** The header the file holds — the engine must not also set it statically. */
+  readonly headerName: string
+  /** Keeps `path` holding `{"name","value"}` (0600) until the release runs. */
+  liveHeaderFile(path: string): Promise<() => Promise<void>>
+}
+
 export interface EngineInput {
   scanId: string
   engine: Engine
+  /** `site.headers` are current as of this engine's start. */
   site: SiteWithHeaders
   workDir: string
   env: Env
   logger: Logger
   signal: AbortSignal
+  /** Present when the site refreshes its token during a scan. */
+  liveAuth?: LiveAuth
 }
 
 export interface EngineOutput {

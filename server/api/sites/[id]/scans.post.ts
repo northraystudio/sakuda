@@ -7,7 +7,11 @@ import { createScan } from '../../../services/scanService'
 import { getSite } from '../../../services/siteService'
 import { CreateScanBodySchema } from '#shared/schemas/scan'
 import type { CreatedScan } from '#shared/types/api'
-import { findExpiryProblems, formatExpiryWarning } from '#shared/utils/secretExpiry'
+import {
+  expiriesBeforeScan,
+  findExpiryProblems,
+  formatExpiryWarning,
+} from '#shared/utils/secretExpiry'
 
 export default defineEventHandler(async (event): Promise<CreatedScan> => {
   const siteId = requireParam(event, 'id')
@@ -18,7 +22,8 @@ export default defineEventHandler(async (event): Promise<CreatedScan> => {
     const scan = createScan(db, { now: () => now, id: randomUUID }, siteId, engines)
     // An expired login does not block the scan (the user may want an
     // anonymous run) — it is reported so the result is not misread (#17).
-    const problems = findExpiryProblems(getSite(db, siteId)?.secretExpiries ?? {}, now)
+    const site = getSite(db, siteId)
+    const problems = findExpiryProblems(site ? expiriesBeforeScan(site) : {}, now)
     if (problems.length > 0)
       logger.warn(
         { operation: 'scan.create', siteId, scanId: scan.id, secrets: problems },

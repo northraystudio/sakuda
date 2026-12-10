@@ -6,9 +6,10 @@ import { siteRequiresConfirmation } from '#shared/utils/localHost'
  * importing siteService, which itself depends on scanService for
  * `latestScanSummary` — keeping the import graph acyclic. */
 export function toSitePublic(row: SiteRow): SitePublic {
-  const { headersEnc: _enc, browserStorageEnc: _storageEnc, ...rest } = row // strip ciphertext
+  const { headersEnc: _enc, browserStorageEnc: _storageEnc, refreshTokenEnc, ...rest } = row // strip ciphertext
   return {
     ...rest,
+    hasRefreshToken: refreshTokenEnc !== null,
     requiresConfirmation: siteRequiresConfirmation(
       row.frontBaseUrl,
       row.apiBaseUrl,

@@ -1,4 +1,4 @@
-import { joinUrl } from './hostAlias'
+import { resolveSitePathUrl } from './tokenRefresh'
 import type { AuthCheckHint, AuthCheckOutcome, SitePublic } from '#shared/types/api'
 
 /** What one auth-check request answered. `bodyHead` is the start of the body
@@ -43,12 +43,7 @@ export function detectAuthCheckHint(answer: AuthCheckAnswer): AuthCheckHint | nu
 export function resolveAuthCheckUrl(
   site: Pick<SitePublic, 'frontBaseUrl' | 'apiBaseUrl' | 'authCheckPath'>,
 ): string | null {
-  const raw = site.authCheckPath
-  if (!raw) return null
-  const onApi = raw.startsWith('api:')
-  const base = onApi ? site.apiBaseUrl : site.frontBaseUrl
-  if (!base) return null
-  return joinUrl(base, onApi ? raw.slice('api:'.length) : raw)
+  return site.authCheckPath ? resolveSitePathUrl(site, site.authCheckPath) : null
 }
 
 /** How a one-off check (the form's Check button, MCP `check_auth`) reads a

@@ -9,7 +9,9 @@ import YAML from 'yaml'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { parseEnv, type Env } from '../../../config/env'
 import type { SiteWithHeaders } from '../../../services/siteService'
-import { EngineError } from '../../types'
+import { rm } from 'node:fs/promises'
+import { writeSecretFile } from '../../secretFile'
+import { EngineError, type LiveAuth } from '../../types'
 import { runZapApi } from '../zapApi'
 import { writeFakeZap } from './fakeZap'
 
@@ -46,10 +48,13 @@ function baseSite(overrides: Partial<SiteWithHeaders> = {}): SiteWithHeaders {
     nucleiMaxMinutes: null,
     nucleiConcurrency: null,
     authCheckPath: null,
+    tokenRefresh: null,
+    hasRefreshToken: false,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
     headers: [],
     browserStorage: [],
+    refreshToken: null,
     ...overrides,
   }
 }
@@ -284,5 +289,109 @@ describe('runZapApi', () => {
     } finally {
       delete process.env.FAKE_ZAP_NO_REPORT
     }
+  })
+})
+
+describe('runZapApi with a live auth header (token refresh)', () => {
+  it('lets an httpsender script set the refreshed header instead of the replacer, and removes the file after', async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'sakuda-zapapi-live-'))
+    const fakeBin = writeFakeZap(tmp, FIXTURE)
+    const env = makeEnv({}, fakeBin, tmp)
+    const workDir = join(tmp, 'work')
+    let released = false
+    const liveAuth: LiveAuth = {
+      headerName: 'Authorization',
+      async liveHeaderFile(path) {
+        await writeSecretFile(path, JSON.stringify({ name: 'Authorization', value: 'Bearer live' }))
+        return async () => {
+          released = true
+          await rm(path, { force: true })
+        }
+      },
+    }
+
+    await runZapApi({
+      scanId: 'scan-live',
+      engine: 'zap-api',
+      site: baseSite({
+        openapiJson: JSON.stringify({ openapi: '3.0.0', info: { title: 't' }, paths: {} }),
+        headers: [
+          { name: 'authorization', value: 'Bearer stale' },
+          { name: 'Cookie', value: 'sid=1' },
+        ],
+      }),
+      workDir,
+      env,
+      logger,
+      signal: new AbortController().signal,
+      liveAuth,
+    })
+
+    const replacer = readFileSync(join(workDir, 'replacer-seen.conf'), 'utf8')
+    expect(replacer).toContain('matchstr=Cookie')
+    expect(replacer).not.toContain('stale')
+    expect(JSON.parse(readFileSync(join(workDir, 'live-auth-seen.json'), 'utf8'))).toEqual({
+      name: 'Authorization',
+      value: 'Bearer live',
+    })
+    expect(released).toBe(true)
+    expect(existsSync(join(workDir, 'live-auth.json'))).toBe(false)
+
+    const script = readFileSync(join(workDir, 'live-auth.js'), 'utf8')
+    expect(script).toContain(JSON.stringify(join(workDir, 'live-auth.json')))
+    expect(script).not.toContain('Bearer')
+    // as: the plan is YAML of a Record; narrow just enough to read the jobs
+    const jobs = (
+      YAML.parse(readFileSync(join(workDir, 'plan.yaml'), 'utf8')) as {
+        jobs: Array<{ type: string; parameters: Record<string, unknown> }>
+      }
+    ).jobs
+    const firstRequestJob = jobs.findIndex((j) => j.type === 'openapi')
+    const add = jobs.findIndex(
+      (j) => j.parameters.type === 'httpsender' && j.parameters.action === 'add',
+    )
+    const enable = jobs.findIndex(
+      (j) => j.parameters.type === 'httpsender' && j.parameters.action === 'enable',
+    )
+    expect(add).toBeGreaterThan(-1)
+    expect(add).toBeLessThan(enable)
+    expect(enable).toBeLessThan(firstRequestJob)
+    expect(jobs[add]?.parameters).toMatchObject({
+      name: 'sakuda-live-auth',
+      engine: 'ECMAScript : Graal.js',
+      file: join(workDir, 'live-auth.js'),
+    })
+  })
+
+  it('removes the live header file even when ZAP fails', async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'sakuda-zapapi-live-fail-'))
+    const fakeBin = writeFakeZap(tmp, FIXTURE)
+    const env = makeEnv({}, fakeBin, tmp)
+    const workDir = join(tmp, 'work')
+    let released = false
+    const liveAuth: LiveAuth = {
+      headerName: 'Authorization',
+      liveHeaderFile: async () => async () => {
+        released = true
+      },
+    }
+    process.env.FAKE_ZAP_NO_REPORT = '1'
+    try {
+      await expect(
+        runZapApi({
+          scanId: 'scan-live-fail',
+          engine: 'zap-api',
+          site: baseSite({ openapiJson: '{"openapi":"3.0.0","paths":{}}' }),
+          workDir,
+          env,
+          logger,
+          signal: new AbortController().signal,
+          liveAuth,
+        }),
+      ).rejects.toThrow(EngineError)
+    } finally {
+      delete process.env.FAKE_ZAP_NO_REPORT
+    }
+    expect(released).toBe(true)
   })
 })

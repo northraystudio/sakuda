@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { jwtExpiry, resolveSecretExpiries } from '../secretExpiry'
-import { findExpiryProblems, formatExpiryWarning, secretKey } from '#shared/utils/secretExpiry'
+import {
+  expiriesBeforeScan,
+  findExpiryProblems,
+  formatExpiryWarning,
+  secretKey,
+} from '#shared/utils/secretExpiry'
 
 function jwt(claims: Record<string, unknown>): string {
   const enc = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url')
@@ -104,5 +109,35 @@ describe('findExpiryProblems', () => {
         state: 'expired',
       }),
     ).toMatch(/^cookie:sid expired at 2026-10-16T11:00:00.000Z — .*Edit site/)
+  })
+})
+
+describe('expiriesBeforeScan', () => {
+  const secretExpiries = {
+    'header:Authorization': '2026-01-01T00:00:00.000Z',
+    'header:Cookie': '2026-01-01T00:00:00.000Z',
+  }
+
+  it('drops the header a token refresh renews', () => {
+    expect(
+      expiriesBeforeScan({
+        secretExpiries,
+        tokenRefresh: { headerName: 'Authorization' },
+        hasRefreshToken: true,
+      }),
+    ).toEqual({ 'header:Cookie': '2026-01-01T00:00:00.000Z' })
+  })
+
+  it('keeps everything without a usable token refresh', () => {
+    expect(expiriesBeforeScan({ secretExpiries, tokenRefresh: null, hasRefreshToken: false })).toBe(
+      secretExpiries,
+    )
+    expect(
+      expiriesBeforeScan({
+        secretExpiries,
+        tokenRefresh: { headerName: 'Authorization' },
+        hasRefreshToken: false,
+      }),
+    ).toBe(secretExpiries)
   })
 })

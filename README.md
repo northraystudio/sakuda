@@ -482,6 +482,38 @@ verdict: green for 2xx, red for 401/403, and a note for a 3xx redirect — a sca
 cannot notice a lost login on a path that redirects instead of answering
 401/403.
 
+**Access token refresh (refresh token).** For a site whose access token
+expires before a scan ends, turn on **Refresh the access token during scans**
+in **Edit site → Authentication** and set the refresh API path
+(`/auth/refresh`, or `api:/auth/refresh` for the API base URL) and the
+refresh token — no change to the target's code or its token lifetime needed.
+The setting is per site; the refresh token is stored encrypted like the
+headers and never shown back. Supported today: a JSON → JSON API. sakuda
+POSTs `{"<Request field>": "<refresh token>"}`, reads the new access token
+from **Access token field** of the JSON answer (dot paths such as
+`data.accessToken` work) and sets **Header to update** (default
+`Authorization`) to `<prefix><token>` (default `Bearer `). When the answer
+carries **Refresh token field**, that rotated refresh token is stored (empty
+= not rotated). The request carries the site's other headers (cookies), not
+the one being replaced.
+
+When: at scan start, before every engine after the first, one minute before a
+JWT access token's `exp`, and when the login check (Login check path)
+answers 401/403 — the check is then sent once more, and `authLost` is
+recorded only if it is still rejected. **ZAP (zap-api / zap-fe) picks the new
+token up mid-run**: an httpsender script reads the header from a 0600 file
+sakuda rewrites on every refresh (the Ajax spider's browser traffic
+included). nuclei, Dalfox and Boundary use the token they started with, so a
+single run longer than the token's lifetime can still lose it. Refreshed
+tokens are stored on the site, so the next scan starts from them. The scan
+page shows how many refreshes succeeded and failed, and why the last one
+failed; a failed refresh does not stop the scan.
+
+Once saved, **Refresh now** runs one refresh with the saved settings and shows
+the outcome (stores the new tokens; refused while a scan runs). Put the
+refresh path in **Exclude paths** so the engines do not use up the refresh
+token themselves. Discovery does not refresh tokens.
+
 **Discovery seeds.** _Discovery seed paths_ (one per line, hash routes such
 as `/#/search?q=apple` are fine) start one Ajax spider each; empty falls
 back to the ZAP frontend seed path.

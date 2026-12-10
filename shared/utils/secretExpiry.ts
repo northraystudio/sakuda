@@ -6,6 +6,19 @@ export function secretKey(item: { kind: string; name: string } | { name: string 
   return 'kind' in item ? `${item.kind}:${item.name}` : `header:${item.name}`
 }
 
+/** The expiries worth a warning before a scan: the header a token refresh
+ * renews is left out — the scan refreshes it before any engine runs. */
+export function expiriesBeforeScan(site: {
+  secretExpiries: Record<string, string>
+  tokenRefresh: { headerName: string } | null
+  hasRefreshToken: boolean
+}): Record<string, string> {
+  if (!site.tokenRefresh || !site.hasRefreshToken) return site.secretExpiries
+  const { [secretKey({ name: site.tokenRefresh.headerName })]: _renewed, ...rest } =
+    site.secretExpiries
+  return rest
+}
+
 /** A login closer to its expiry than this is reported before a scan starts. */
 export const SECRET_EXPIRY_SOON_MS = 60 * 60 * 1000
 

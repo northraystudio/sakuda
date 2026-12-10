@@ -1,5 +1,6 @@
 import type { BrowserStorageItem, BrowserStorageName } from '../schemas/browserStorage'
 import type { Header } from '../schemas/headers'
+import type { TokenRefreshConfig } from '../schemas/tokenRefresh'
 import type { TargetMethod } from '../utils/nucleiPaths'
 
 export type Engine = 'nuclei' | 'zap-api' | 'zap-fe' | 'dalfox' | 'boundary'
@@ -76,6 +77,10 @@ export interface SitePublic {
   openapiAllowedOrigins: string[]
   /** `[api:]/path` polled during a scan to notice a lost login (#74); null → off. */
   authCheckPath: string | null
+  /** How a scan refreshes the access token; null → never. Not secret. */
+  tokenRefresh: TokenRefreshConfig | null
+  /** Whether a refresh token is stored — the value itself is write-only. */
+  hasRefreshToken: boolean
   headerNames: string[]
   /** kind + name of each injected browser-storage item; values are write-only. */
   browserStorageNames: BrowserStorageName[]
@@ -137,6 +142,8 @@ export interface ScanSummary {
   authLost: ScanAuthLost | null
   /** Set when an entry answered a known block page at scan start (#82). */
   blockedBeforeApp: ScanBlockedBeforeApp | null
+  /** Token refreshes this scan made; null → the site has no token refresh. */
+  tokenRefresh: ScanTokenRefresh | null
   counts: SeverityCounts
 }
 /** Verdict of a one-off login check (#74): `ok` 2xx, `rejected` 401/403,
@@ -163,6 +170,29 @@ export interface ScanAuthLost {
   status: number
   /** Absent on scans recorded before #79 and when nothing looked off. */
   hint?: AuthCheckHint
+}
+/** Why a scan refreshed the access token. */
+export type TokenRefreshReason = 'scan-start' | 'engine-start' | 'expiring' | 'login-rejected'
+/** Tally of a scan's token refreshes — what was tried, what failed and why
+ * the last failure happened. Never holds a token. */
+export interface ScanTokenRefresh {
+  succeeded: number
+  failed: number
+  lastAt: string | null
+  lastReason: TokenRefreshReason | null
+  /** Runbook-style message of the latest failure; null once a later refresh succeeds. */
+  lastError: string | null
+}
+/** Answer of `POST /api/sites/:id/token-refresh` (the form's Refresh now). */
+export interface TokenRefreshResult {
+  ok: boolean
+  /** HTTP status of the refresh endpoint; null when it gave no answer. */
+  status: number | null
+  message: string
+  /** Expiry of the new access token when it is a JWT. */
+  accessTokenExpiresAt: string | null
+  /** Whether the endpoint returned a new refresh token (it was stored). */
+  refreshTokenRotated: boolean
 }
 /** Which base URL of the site the entry check (#82) sent to. */
 export type ScanEntry = 'front' | 'api'

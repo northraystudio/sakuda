@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import type { z } from 'zod'
 import { BrowserStorageSchema, type BrowserStorageItem } from '#shared/schemas/browserStorage'
 import { HeadersSchema, type Header } from '#shared/schemas/headers'
+import { RefreshTokenSchema } from '#shared/schemas/tokenRefresh'
 
 const VERSION = 1
 const NONCE_LEN = 12
@@ -33,11 +34,13 @@ export interface SecretCipher<T> {
 
 export type HeaderCipher = SecretCipher<Header[]>
 export type BrowserStorageCipher = SecretCipher<BrowserStorageItem[]>
+export type RefreshTokenCipher = SecretCipher<string>
 
 /** Every per-site secret sakuda stores, sealed with the same key. */
 export interface SiteCipher {
   headers: HeaderCipher
   browserStorage: BrowserStorageCipher
+  refreshToken: RefreshTokenCipher
 }
 
 interface SecretCipherSpec<T> {
@@ -122,9 +125,19 @@ export function createBrowserStorageCipher(keyBase64: string): BrowserStorageCip
   })
 }
 
+export function createRefreshTokenCipher(keyBase64: string): RefreshTokenCipher {
+  return createSecretCipher(keyBase64, {
+    schema: RefreshTokenSchema,
+    isEmpty: (t) => t.length === 0,
+    emptyMessage: 'no refresh token to encrypt',
+    purpose: 'refreshToken',
+  })
+}
+
 export function createSiteCipher(keyBase64: string): SiteCipher {
   return {
     headers: createHeaderCipher(keyBase64),
     browserStorage: createBrowserStorageCipher(keyBase64),
+    refreshToken: createRefreshTokenCipher(keyBase64),
   }
 }
