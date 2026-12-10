@@ -172,7 +172,8 @@ export interface ScanAuthLost {
   hint?: AuthCheckHint
 }
 /** Why a scan refreshed the access token. */
-export type TokenRefreshReason = 'scan-start' | 'engine-start' | 'expiring' | 'login-rejected'
+export type TokenRefreshReason =
+  'scan-start' | 'engine-start' | 'phase-start' | 'expiring' | 'login-rejected'
 /** Tally of a scan's token refreshes — what was tried, what failed and why
  * the last failure happened. Never holds a token. */
 export interface ScanTokenRefresh {

@@ -301,6 +301,8 @@ describe('runZapApi with a live auth header (token refresh)', () => {
     let released = false
     const liveAuth: LiveAuth = {
       headerName: 'Authorization',
+      headers: () => [],
+      refresh: async () => true,
       async liveHeaderFile(path) {
         await writeSecretFile(path, JSON.stringify({ name: 'Authorization', value: 'Bearer live' }))
         return async () => {
@@ -371,6 +373,8 @@ describe('runZapApi with a live auth header (token refresh)', () => {
     let released = false
     const liveAuth: LiveAuth = {
       headerName: 'Authorization',
+      headers: () => [],
+      refresh: async () => true,
       liveHeaderFile: async () => async () => {
         released = true
       },

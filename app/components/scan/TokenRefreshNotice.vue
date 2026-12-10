@@ -8,6 +8,7 @@ const props = defineProps<{ tokenRefresh: ScanTokenRefresh }>()
 const REASON_LABEL: Record<TokenRefreshReason, string> = {
   'scan-start': 'at scan start',
   'engine-start': 'before an engine',
+  'phase-start': 'before a nuclei phase',
   expiring: 'before the token expired',
   'login-rejected': 'after the login check was rejected',
 }

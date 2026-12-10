@@ -31,7 +31,12 @@ describe('zapLiveAuth', () => {
 
   it('leaves the live header (any case) to the script', () => {
     const live = zapLiveAuth(
-      { headerName: 'authorization', liveHeaderFile: async () => async () => {} },
+      {
+        headerName: 'authorization',
+        headers: () => [],
+        refresh: async () => true,
+        liveHeaderFile: async () => async () => {},
+      },
       headers,
       env,
       '/w',
@@ -46,6 +51,8 @@ describe('zapLiveAuth', () => {
     const live = zapLiveAuth(
       {
         headerName: 'Authorization',
+        headers: () => [],
+        refresh: async () => true,
         liveHeaderFile: async () => async () => {
           released = true
         },

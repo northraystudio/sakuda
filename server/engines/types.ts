@@ -1,6 +1,13 @@
 import type { Logger } from '../lib/logger'
 import type { SiteWithHeaders } from '../services/siteService'
-import type { DiscoveredUrl, Engine, Severity, SeverityCounts } from '#shared/types/api'
+import type { Header } from '#shared/schemas/headers'
+import type {
+  DiscoveredUrl,
+  Engine,
+  Severity,
+  SeverityCounts,
+  TokenRefreshReason,
+} from '#shared/types/api'
 import type { Env } from '../config/env'
 
 export interface NewFinding {
@@ -18,11 +25,16 @@ export interface NewFinding {
   raw: Record<string, unknown>
 }
 
-/** A scan's refreshed auth header, for an engine whose single run can
- * outlast the access token (ZAP): it re-reads the file on every request. */
+/** A scan's refreshed auth headers, for an engine whose run can outlast
+ * the access token: ZAP re-reads a live header file on every request;
+ * nuclei refreshes between its phases and rewrites its config. */
 export interface LiveAuth {
-  /** The header the file holds — the engine must not also set it statically. */
+  /** The header a refresh rewrites — ZAP must not also set it statically. */
   readonly headerName: string
+  /** The headers as of the latest successful refresh. */
+  headers(): Header[]
+  /** Refreshes now; resolves false (never throws) when it failed. */
+  refresh(reason: TokenRefreshReason): Promise<boolean>
   /** Keeps `path` holding `{"name","value"}` (0600) until the release runs. */
   liveHeaderFile(path: string): Promise<() => Promise<void>>
 }

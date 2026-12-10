@@ -1,4 +1,4 @@
-import { rename, rm } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { rewriteLoopbackHost } from '../domain/hostAlias'
 import { jwtExpiry } from '../domain/secretExpiry'
 import {
@@ -8,7 +8,7 @@ import {
   proactiveRefreshDelayMs,
   resolveSitePathUrl,
 } from '../domain/tokenRefresh'
-import { writeSecretFile } from '../engines/secretFile'
+import { replaceSecretFile } from '../engines/secretFile'
 import type { Logger } from '../lib/logger'
 import { readBodyHead } from './authWatch'
 import { hasActiveScan } from './activeJobs'
@@ -196,10 +196,7 @@ export function createTokenRefresher(o: TokenRefresherOptions): TokenRefresher |
 
   const writeLive = async (path: string): Promise<void> => {
     const header = current()
-    if (!header) return
-    const tmp = `${path}.tmp`
-    await writeSecretFile(tmp, JSON.stringify(header))
-    await rename(tmp, path)
+    if (header) await replaceSecretFile(path, JSON.stringify(header))
   }
 
   const schedule = (): void => {

@@ -1008,9 +1008,9 @@ function handleSubmit() {
           <code class="font-mono">{"&lt;request field&gt;": "&lt;refresh token&gt;"}</code> to the
           refresh path at scan start, before each engine, shortly before a JWT access token expires
           and when the login check answers 401/403. The new access token replaces the header below
-          (ZAP picks it up mid-run; nuclei and Dalfox at their next start), and a rotated refresh
-          token is stored for the next scan. Add the refresh path to Exclude paths so the engines do
-          not call it themselves.
+          (ZAP picks it up mid-run, nuclei before each of its phases, Dalfox at its start), and a
+          rotated refresh token is stored for the next scan. Add the refresh path to Exclude paths
+          so the engines do not call it themselves.
         </p>
         <template v-if="form.tokenRefreshEnabled">
           <div class="flex flex-col gap-2">

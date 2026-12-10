@@ -503,8 +503,12 @@ answers 401/403 — the check is then sent once more, and `authLost` is
 recorded only if it is still rejected. **ZAP (zap-api / zap-fe) picks the new
 token up mid-run**: an httpsender script reads the header from a 0600 file
 sakuda rewrites on every refresh (the Ajax spider's browser traffic
-included). nuclei, Dalfox and Boundary use the token they started with, so a
-single run longer than the token's lifetime can still lose it. Refreshed
+included). **nuclei refreshes before each of its phases** (DAST, the
+exposure pass, the full signature pass, each OpenAPI run) and rewrites its
+`-config`, so a phase shorter than the token's lifetime keeps the login; a
+single phase that outlasts it (often the full signature pass) can still lose
+it — narrow the nuclei tags or raise its concurrency then. Dalfox and
+Boundary use the token they started with. Refreshed
 tokens are stored on the site, so the next scan starts from them. The scan
 page shows how many refreshes succeeded and failed, and why the last one
 failed; a failed refresh does not stop the scan.
