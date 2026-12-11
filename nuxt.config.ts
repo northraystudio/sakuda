@@ -6,6 +6,14 @@ export default defineNuxtConfig({
   css: ['~/assets/css/main.css'],
   vite: { plugins: [tailwindcss()] },
   typescript: { strict: true },
-  app: { head: { title: 'sakuda', htmlAttrs: { lang: 'ja' } } },
+  app: {
+    head: {
+      title: 'sakuda',
+      htmlAttrs: { lang: 'ja' },
+      // Icon spec: DESIGN.md → component `favicon`. The tab icons
+      // (rel="icon") are set by useScanFavicon() so they can turn gray mid-scan.
+      link: [{ rel: 'apple-touch-icon', href: '/apple-touch-icon.png' }],
+    },
+  },
   nitro: { preset: 'node-server' },
 })
