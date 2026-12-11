@@ -272,6 +272,10 @@ components:
     backgroundColor: "{colors.brand-mark}"
     textColor: "{colors.on-primary}"
     rounded: "{rounded.full}"
+  favicon-scanning:
+    backgroundColor: "{colors.mute}"
+    textColor: "{colors.on-primary}"
+    rounded: "{rounded.full}"
 ---
 
 ## Overview
@@ -514,6 +518,10 @@ Depth in Nike's system comes entirely from photography, not from CSS effects:
 - A crosshair ("scan = take aim"): `{colors.brand-mark}` circle filled edge-to-edge at `{rounded.full}`, with a `{colors.on-primary}` ring, four ticks and a center dot.
 - Drawn on a 32px grid with ~3px strokes so it stays legible at 16px. Red is chosen to be findable among a row of neutral or blue tabs; do not swap it for `{colors.ink}`.
 - The apple-touch icon is the same mark on a full-bleed `{colors.brand-mark}` square (iOS applies its own rounding).
+
+**`favicon-scanning`** — tab icon while a scan is queued or running (`public/favicon-scanning.svg`, `favicon-scanning.ico`)
+- Identical geometry to `favicon`, with the fill switched to `{colors.mute}`. Gray reads as "busy, not ready yet", and the return to red marks the moment results are in.
+- Driven by `useScanFavicon()` from `/api/jobs`; falls back to `favicon` when the job list cannot be fetched.
 
 ### Signature Components
 
