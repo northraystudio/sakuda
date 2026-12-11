@@ -17,8 +17,14 @@ import {
   type AuthWatch,
 } from './authWatch'
 import { findBlockedEntries } from './entryCheck'
-import { loadSiteWithHeaders } from './siteService'
-import type { Engine, ScanBlockedEntry } from '#shared/types/api'
+import { loadSiteWithHeaders, storeRefreshedTokens } from './siteService'
+import {
+  createTokenRefresher,
+  fetchTokenRefresh,
+  type TokenRefresher,
+  type TokenRefreshSend,
+} from './tokenRefresher'
+import type { Engine, ScanBlockedEntry, ScanTokenRefresh } from '#shared/types/api'
 import { emptyCounts } from '#shared/utils/severity'
 
 export interface ScanRunnerDeps {
@@ -35,6 +41,8 @@ export interface ScanRunnerDeps {
   /** Sender of the scan-start entry check (#82); defaults to the same real
    * fetch as the auth check. Tests inject a fake. */
   entryCheckSend?: AuthCheckSend
+  /** Sender of token refreshes; defaults to a real JSON POST. Tests inject a fake. */
+  tokenRefreshSend?: TokenRefreshSend
 }
 
 /** The abort reason the job loop uses when the user stops a scan (#74), so
@@ -45,6 +53,56 @@ function chunks<T>(arr: T[], size: number): T[][] {
   const out: T[][] = []
   for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size))
   return out
+}
+
+/**
+ * The scan's token refresher (null when the site has none), with every
+ * result tallied on the scan row so the scan page can tell whether the
+ * login was kept alive — and why not, when it was not.
+ */
+function startTokenRefresh(
+  deps: ScanRunnerDeps,
+  scanId: string,
+  site: Parameters<typeof createTokenRefresher>[0]['site'],
+  log: Logger,
+): TokenRefresher | null {
+  const { db } = deps
+  const tally: ScanTokenRefresh = {
+    succeeded: 0,
+    failed: 0,
+    lastAt: null,
+    lastReason: null,
+    lastError: null,
+  }
+  const record = (): void => {
+    try {
+      db.update(scans).set({ tokenRefresh: tally }).where(eq(scans.id, scanId)).run()
+    } catch (e) {
+      log.error({ err: e }, 'failed to record token refresh results on the scan')
+    }
+  }
+  const refresher = createTokenRefresher({
+    site,
+    send: deps.tokenRefreshSend ?? fetchTokenRefresh(deps.env.localhostAlias),
+    persist: (tokens) =>
+      storeRefreshedTokens(
+        { db, cipher: deps.cipher, now: deps.now, id: deps.id },
+        site.id,
+        tokens,
+      ),
+    logger: log,
+    now: deps.now,
+    onResult: (event) => {
+      if (event.ok) tally.succeeded++
+      else tally.failed++
+      tally.lastAt = deps.now().toISOString()
+      tally.lastReason = event.reason
+      tally.lastError = event.ok ? null : (event.error ?? null)
+      record()
+    },
+  })
+  if (refresher) record()
+  return refresher
 }
 
 export async function runScan(
@@ -89,8 +147,13 @@ export async function runScan(
     }
     const log = logger.child({ scanId, siteId: site.id })
     const cancelledByUser = (): boolean => signal.aborted && signal.reason === USER_CANCEL_REASON
+    const refresher = startTokenRefresh(deps, scanId, site, log)
+    await refresher?.refresh('scan-start')
     const authWatch: AuthWatch | null = startAuthWatch({
       site,
+      ...(refresher
+        ? { headers: () => refresher.headers(), recover: () => refresher.refresh('login-rejected') }
+        : {}),
       config: deps.authCheck ?? {
         send: fetchAuthStatus(deps.env.localhostAlias),
         intervalMs: AUTH_CHECK_INTERVAL_MS,
@@ -148,11 +211,13 @@ export async function runScan(
     let skippedCount = 0
     try {
       await recordBlockedEntries()
-      for (const engine of orderEngines(scan.engines)) {
+      for (const [index, engine] of orderEngines(scan.engines).entries()) {
         if (signal.aborted) {
           failedCount++
           break
         }
+        // The scan-start refresh covers the first engine.
+        if (refresher && index > 0) await refresher.refresh('engine-start')
         const runId = deps.id()
         const startedAt = deps.now().toISOString()
         db.insert(engineRuns)
@@ -172,11 +237,12 @@ export async function runScan(
           const out = await deps.runners[engine]({
             scanId,
             engine,
-            site,
+            site: refresher ? { ...site, headers: refresher.headers() } : site,
             workDir,
             env: deps.env,
             logger: log,
             signal,
+            ...(refresher ? { liveAuth: refresher } : {}),
           })
           // A runner that skipped itself (e.g. dalfox with active checks off)
           // records a `skipped` run — neither a success nor a failure — so the
@@ -238,6 +304,7 @@ export async function runScan(
       }
     } finally {
       await authWatch?.stop()
+      await refresher?.stop()
     }
     if (cancelledByUser()) finish('failed', USER_CANCEL_REASON)
     else if (signal.aborted) finish('failed', 'aborted: server shutting down')

@@ -22,6 +22,7 @@ import type { Logger } from '../../lib/logger'
 import { EngineError, OOM_RUNBOOK, type EngineRunner } from '../types'
 import { buildZapFePlan, planToYaml, ZAP_REPORT_JSON } from './plan'
 import { buildFirefoxPrefsConfig } from './firefoxPrefs'
+import { zapLiveAuth } from './liveAuth'
 import { buildReplacerConf } from './replacer'
 import { normalizeZapReport, parseZapReport } from './report'
 import { runZap, zapPath } from './runZap'
@@ -55,7 +56,16 @@ import {
  * domain/engineTimeBudget so the page can show it. */
 const DOM_XSS_PROBE_SETTLE_MS = 1_500
 
-export const runZapFe: EngineRunner = async ({ scanId, site, workDir, env, logger, signal }) => {
+export const runZapFe: EngineRunner = async ({
+  scanId,
+  site,
+  workDir,
+  env,
+  logger,
+  signal,
+  liveAuth,
+}) => {
+  const live = zapLiveAuth(liveAuth, site.headers, env, workDir)
   const alias = env.zap.localhostAlias
   const originalHost = new URL(site.frontBaseUrl).hostname
   const base = rewriteLoopbackHost(site.frontBaseUrl + '/', alias).replace(/\/$/, '')
@@ -161,6 +171,7 @@ export const runZapFe: EngineRunner = async ({ scanId, site, workDir, env, logge
       name: SITE_TREE_DUMP_SCRIPT_NAME,
       engine: SITE_TREE_DUMP_ENGINE,
     },
+    ...(live.script ? { liveAuthScript: live.script } : {}),
     reportDir: zapPath(env, workDir, '') + '/',
   })
   logger.info(
@@ -184,40 +195,43 @@ export const runZapFe: EngineRunner = async ({ scanId, site, workDir, env, logge
     domXssProbe: runDomXssProbe,
   })
   const timeoutMs = timeBudget.totalMinutes * 60_000
-  const run = await runZap({
-    label: `zap-fe:${scanId}`,
-    env,
-    workDir,
-    planYaml: planToYaml(plan),
-    replacerConf: site.headers.length ? buildReplacerConf(site.headers) : null,
-    config: buildFirefoxPrefsConfig(alias),
-    extraFiles: {
-      [SITE_TREE_DUMP_SCRIPT_FILE]: buildSiteTreeDumpScript(
-        zapPath(env, workDir, SITE_TREE_DUMP_OUTPUT_FILE),
-      ),
-      ...(runDomXssProbe
+  const run = await live.around(() =>
+    runZap({
+      label: `zap-fe:${scanId}`,
+      env,
+      workDir,
+      planYaml: planToYaml(plan),
+      replacerConf: live.replacerHeaders.length ? buildReplacerConf(live.replacerHeaders) : null,
+      config: buildFirefoxPrefsConfig(alias),
+      extraFiles: {
+        ...live.extraFiles,
+        [SITE_TREE_DUMP_SCRIPT_FILE]: buildSiteTreeDumpScript(
+          zapPath(env, workDir, SITE_TREE_DUMP_OUTPUT_FILE),
+        ),
+        ...(runDomXssProbe
+          ? {
+              [DOM_XSS_PROBE_SCRIPT_FILE]: buildDomXssProbeScript({
+                routes: hashRoutes,
+                origin: base,
+                outputPath: zapPath(env, workDir, DOM_XSS_PROBE_OUTPUT_FILE),
+                budgetMs: DOM_XSS_PROBE_BUDGET_MINUTES * 60_000,
+                settleMs: DOM_XSS_PROBE_SETTLE_MS,
+              }),
+            }
+          : {}),
+      },
+      ...(hasBrowserStorage
         ? {
-            [DOM_XSS_PROBE_SCRIPT_FILE]: buildDomXssProbeScript({
-              routes: hashRoutes,
-              origin: base,
-              outputPath: zapPath(env, workDir, DOM_XSS_PROBE_OUTPUT_FILE),
-              budgetMs: DOM_XSS_PROBE_BUDGET_MINUTES * 60_000,
-              settleMs: DOM_XSS_PROBE_SETTLE_MS,
-            }),
+            secretFiles: {
+              [BROWSER_STORAGE_SCRIPT_FILE]: buildBrowserStorageScript(site.browserStorage, [base]),
+            },
           }
         : {}),
-    },
-    ...(hasBrowserStorage
-      ? {
-          secretFiles: {
-            [BROWSER_STORAGE_SCRIPT_FILE]: buildBrowserStorageScript(site.browserStorage, [base]),
-          },
-        }
-      : {}),
-    timeoutMs,
-    signal,
-    logger,
-  })
+      timeoutMs,
+      signal,
+      logger,
+    }),
+  )
   if (run.result.aborted) throw new EngineError('zap-fe aborted: server shutting down')
   if (run.reportText === null)
     throw new EngineError(

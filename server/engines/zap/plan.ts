@@ -44,6 +44,9 @@ export interface ZapFePlanInput {
    * traffic — so the dump is exactly what the spiders reached. Absent → no
    * dump jobs. */
   siteTreeDump?: ZapStandaloneScript
+  /** `httpsender` script that sets the refreshed auth header (see
+   * `liveAuth.ts`); registered before any job sends a request. */
+  liveAuthScript?: ZapStandaloneScript
   reportDir: string
 }
 
@@ -65,6 +68,8 @@ export interface ZapApiPlanInput {
   targetUrl: string
   maxScanMinutes: number
   passiveMaxMinutes: number
+  /** See `ZapFePlanInput.liveAuthScript`. */
+  liveAuthScript?: ZapStandaloneScript
   reportDir: string
 }
 
@@ -115,6 +120,25 @@ const browserScriptJobs = (s: ZapBrowserScript | undefined) =>
           },
         },
         { type: 'script', parameters: { action: 'enable', type: 'selenium', name: s.name } },
+      ]
+    : []
+
+/** `script` add + enable job pair for an `httpsender` script — it then
+ * runs on every request ZAP sends, the browser's proxied ones included. */
+const httpSenderScriptJobs = (s: ZapStandaloneScript | undefined) =>
+  s
+    ? [
+        {
+          type: 'script',
+          parameters: {
+            action: 'add',
+            type: 'httpsender',
+            engine: s.engine,
+            name: s.name,
+            file: s.file,
+          },
+        },
+        { type: 'script', parameters: { action: 'enable', type: 'httpsender', name: s.name } },
       ]
     : []
 
@@ -239,6 +263,7 @@ export function buildZapFePlan(i: ZapFePlanInput): Record<string, unknown> {
     env: envFor(i.context),
     jobs: [
       { type: 'passiveScan-config', parameters: { enableTags: false, maxAlertsPerRule: 10 } },
+      ...httpSenderScriptJobs(i.liveAuthScript),
       ...browserScriptJobs(i.browserScript),
       {
         type: 'spider',
@@ -313,6 +338,7 @@ export function buildZapApiPlan(i: ZapApiPlanInput): Record<string, unknown> {
     env: envFor(i.context),
     jobs: [
       { type: 'passiveScan-config', parameters: { enableTags: false, maxAlertsPerRule: 10 } },
+      ...httpSenderScriptJobs(i.liveAuthScript),
       ...i.openapiSources.map((source) => ({
         type: 'openapi',
         parameters: { ...source, targetUrl: i.targetUrl, context: i.context.name },

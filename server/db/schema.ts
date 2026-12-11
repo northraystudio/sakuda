@@ -9,9 +9,11 @@ import type {
   SeverityCounts,
   ScanAuthLost,
   ScanBlockedBeforeApp,
+  ScanTokenRefresh,
   SiteSnapshot,
   TriageStatus,
 } from '#shared/types/api'
+import type { TokenRefreshConfig } from '#shared/schemas/tokenRefresh'
 
 export const sites = sqliteTable('sites', {
   id: text('id').primaryKey(),
@@ -46,6 +48,10 @@ export const sites = sqliteTable('sites', {
   /** `[api:]/path` sakuda polls during a scan to notice a lost login (#74);
    * null → no check. */
   authCheckPath: text('auth_check_path'),
+  /** How a scan refreshes the access token; null → never. Not secret. */
+  tokenRefresh: text('token_refresh', { mode: 'json' }).$type<TokenRefreshConfig>(),
+  /** The refresh token, sealed like the headers; null → none stored. */
+  refreshTokenEnc: blob('refresh_token_enc', { mode: 'buffer' }),
   headersEnc: blob('headers_enc', { mode: 'buffer' }),
   headerNames: text('header_names', { mode: 'json' }).$type<string[]>().notNull(),
   browserStorageEnc: blob('browser_storage_enc', { mode: 'buffer' }),
@@ -81,6 +87,8 @@ export const scans = sqliteTable(
     authLost: text('auth_lost', { mode: 'json' }).$type<ScanAuthLost>(),
     /** Entries that answered a block page at scan start (#82); null → none seen. */
     blockedBeforeApp: text('blocked_before_app', { mode: 'json' }).$type<ScanBlockedBeforeApp>(),
+    /** Token refreshes made during the scan; null → the site has none configured. */
+    tokenRefresh: text('token_refresh', { mode: 'json' }).$type<ScanTokenRefresh>(),
     createdAt: text('created_at').notNull(),
     startedAt: text('started_at'),
     finishedAt: text('finished_at'),

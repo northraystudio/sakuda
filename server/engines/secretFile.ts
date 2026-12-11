@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 /**
@@ -17,4 +17,20 @@ export async function writeSecretFile(path: string, content: string): Promise<vo
   await mkdir(dirname(path), { recursive: true })
   await rm(path, { force: true })
   await writeFile(path, content, { mode: 0o600, flag: 'wx' })
+}
+
+/**
+ * Replaces a secret file that a tool may read at any moment (a refreshed
+ * token): written 0600 next to it, then renamed over it, so a reader sees
+ * the old content or the new, never a half-written or missing file. A
+ * failed write leaves the old file in place.
+ */
+export async function replaceSecretFile(path: string, content: string): Promise<void> {
+  const tmp = `${path}.tmp`
+  try {
+    await writeSecretFile(tmp, content)
+    await rename(tmp, path)
+  } finally {
+    await rm(tmp, { force: true })
+  }
 }

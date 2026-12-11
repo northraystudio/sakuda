@@ -556,6 +556,8 @@ describe('sakuda MCP site write tools (#46)', () => {
     'allowMutatingRequests',
     'nucleiEnabledRiskTags',
     'openapiAllowedOrigins',
+    'tokenRefresh',
+    'refreshToken',
   ]
 
   it('offers every site field except the UI-only ones', () => {

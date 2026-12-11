@@ -109,3 +109,15 @@ describe('createHeaderCipher', () => {
     })
   })
 })
+
+describe('refresh token cipher', () => {
+  it('round-trips and cannot be opened as another field or site', () => {
+    const cipher = createSiteCipher(key)
+    const sealed = cipher.refreshToken.seal('rt-1', 'site-a')
+    expect(cipher.refreshToken.open(sealed, 'site-a')).toBe('rt-1')
+    expect(sealed.toString('utf8')).not.toContain('rt-1')
+    expect(() => cipher.refreshToken.open(sealed, 'site-b')).toThrow(DecryptError)
+    expect(() => cipher.headers.open(sealed, 'site-a')).toThrow(DecryptError)
+    expect(() => cipher.refreshToken.seal('', 'site-a')).toThrow()
+  })
+})

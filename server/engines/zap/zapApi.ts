@@ -12,6 +12,7 @@ import { buildNonGetOpenApiDocs } from '../../domain/openapiGen'
 import { expandNucleiTargets } from '../../domain/nucleiTargets'
 import { EngineError, OOM_RUNBOOK, type EngineRunner } from '../types'
 import { buildZapApiPlan, planToYaml, ZAP_REPORT_JSON } from './plan'
+import { zapLiveAuth } from './liveAuth'
 import { buildReplacerConf } from './replacer'
 import { fetchOpenapiDoc } from './openapiFetch'
 import { normalizeZapReport, parseZapReport } from './report'
@@ -21,7 +22,16 @@ import { runZap, zapPath } from './runZap'
  * whatever the extension, so one name fits both. */
 const OPENAPI_URL_FILE = 'openapi-url.json'
 
-export const runZapApi: EngineRunner = async ({ scanId, site, workDir, env, logger, signal }) => {
+export const runZapApi: EngineRunner = async ({
+  scanId,
+  site,
+  workDir,
+  env,
+  logger,
+  signal,
+  liveAuth,
+}) => {
+  const live = zapLiveAuth(liveAuth, site.headers, env, workDir)
   const alias = env.zap.localhostAlias
   const targetBase = site.apiBaseUrl ?? site.frontBaseUrl
   const originalHost = new URL(targetBase).hostname
@@ -110,6 +120,7 @@ export const runZapApi: EngineRunner = async ({ scanId, site, workDir, env, logg
     targetUrl: aliasedBase,
     maxScanMinutes: site.zapApiMaxMinutes,
     passiveMaxMinutes: ZAP_PASSIVE_MAX_MINUTES,
+    ...(live.script ? { liveAuthScript: live.script } : {}),
     reportDir: zapPath(env, workDir, '') + '/',
   })
   logger.info(
@@ -125,17 +136,20 @@ export const runZapApi: EngineRunner = async ({ scanId, site, workDir, env, logg
   )
   // The budget is the one source for the process timeout (#84).
   const timeoutMs = timeBudget.totalMinutes * 60_000
-  const run = await runZap({
-    label: `zap-api:${scanId}`,
-    env,
-    workDir,
-    planYaml: planToYaml(plan),
-    replacerConf: site.headers.length ? buildReplacerConf(site.headers) : null,
-    ...(Object.keys(secretFiles).length > 0 ? { secretFiles } : {}),
-    timeoutMs,
-    signal,
-    logger,
-  })
+  const run = await live.around(() =>
+    runZap({
+      label: `zap-api:${scanId}`,
+      env,
+      workDir,
+      planYaml: planToYaml(plan),
+      replacerConf: live.replacerHeaders.length ? buildReplacerConf(live.replacerHeaders) : null,
+      extraFiles: live.extraFiles,
+      ...(Object.keys(secretFiles).length > 0 ? { secretFiles } : {}),
+      timeoutMs,
+      signal,
+      logger,
+    }),
+  )
   if (run.result.aborted) throw new EngineError('zap-api aborted: server shutting down')
   if (run.reportText === null)
     throw new EngineError(

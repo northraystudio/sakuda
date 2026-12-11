@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { NUCLEI_TAG_CHOICES, RISK_TAGS } from '../types/api'
 import { BrowserStoragePatchesSchema, BrowserStorageSchema } from './browserStorage'
 import { HeaderPatchesSchema, HeadersSchema } from './headers'
+import { RefreshTokenSchema, SitePathSchema, TokenRefreshConfigSchema } from './tokenRefresh'
 import { siteRequiresConfirmation } from '../utils/localHost'
 import { parseNucleiPathLines } from '../utils/nucleiPaths'
 import { parseCrawlScopeLines } from '../utils/crawlScope'
@@ -40,11 +41,7 @@ const HttpOrigin = z
 
 /** `/path` on the front base URL or `api:/path` on the API base URL —
  * never a full URL, so the login check stays on the site's own origins. */
-const AuthCheckPath = z
-  .string()
-  .trim()
-  .max(2_000)
-  .regex(/^(api:)?\/\S*$/, 'must be "/path" or "api:/path"')
+const AuthCheckPath = SitePathSchema
 
 const SiteFieldsSchema = z.object({
   name: z.string().trim().min(1).max(100),
@@ -103,6 +100,10 @@ const SiteFieldsSchema = z.object({
   headers: HeadersSchema.optional(),
   /** Injected into ZAP's browser before the Ajax spider runs (SPA login state). */
   browserStorage: BrowserStorageSchema.optional(),
+  /** How a scan refreshes the access token (JSON → JSON); null → never. */
+  tokenRefresh: TokenRefreshConfigSchema.nullable().default(null),
+  /** Write-only: a new refresh token. Omitted → keep the stored one. */
+  refreshToken: RefreshTokenSchema.optional(),
 })
 
 type SiteFields = z.infer<typeof SiteFieldsSchema>
@@ -110,7 +111,10 @@ type SiteFields = z.infer<typeof SiteFieldsSchema>
 /** Cross-field rules shared by create and update — they read neither header
  * nor browser-storage values, so the create/patch shapes can share them
  * verbatim (both secret fields are omitted from the input type). */
-function refineSiteFields(v: Omit<SiteFields, 'headers' | 'browserStorage'>, ctx: z.RefinementCtx) {
+function refineSiteFields(
+  v: Omit<SiteFields, 'headers' | 'browserStorage' | 'refreshToken'>,
+  ctx: z.RefinementCtx,
+) {
   const parsed = parseNucleiPathLines(v.nucleiPaths)
   for (const e of parsed.errors) ctx.addIssue({ code: 'custom', path: ['nucleiPaths'], message: e })
   for (const e of parseSeedPathLines(v.discoverySeedPaths).errors)
@@ -129,6 +133,13 @@ function refineSiteFields(v: Omit<SiteFields, 'headers' | 'browserStorage'>, ctx
       code: 'custom',
       path: ['apiBaseUrl'],
       message: 'apiBaseUrl is required because authCheckPath starts with "api:"',
+    })
+  }
+  if (!v.apiBaseUrl && v.tokenRefresh?.path.startsWith('api:')) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['apiBaseUrl'],
+      message: 'apiBaseUrl is required because the token refresh path starts with "api:"',
     })
   }
   if (v.openapiUrl && v.openapiJson) {
@@ -164,8 +175,18 @@ function refineSiteFields(v: Omit<SiteFields, 'headers' | 'browserStorage'>, ctx
   }
 }
 
-/** `POST /api/sites`: every header row carries its value. */
-export const SiteInputSchema = SiteFieldsSchema.superRefine(refineSiteFields)
+/** `POST /api/sites`: every header row carries its value, and a token
+ * refresh config comes with its refresh token (nothing is stored yet). */
+export const SiteInputSchema = SiteFieldsSchema.superRefine(refineSiteFields).superRefine(
+  (v, ctx) => {
+    if (v.tokenRefresh && v.refreshToken === undefined)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['refreshToken'],
+        message: 'a refresh token is required when token refresh is configured',
+      })
+  },
+)
 
 /** `PUT /api/sites/:id`: a header row may omit `value` to keep the stored
  * one (see `siteService.updateSite`). A `SiteInput` is also a valid update,

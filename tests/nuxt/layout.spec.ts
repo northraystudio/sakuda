@@ -27,6 +27,8 @@ function siteFixture(id: string, name: string): SiteListItem {
     nucleiTags: [],
     openapiAllowedOrigins: [],
     authCheckPath: null,
+    tokenRefresh: null,
+    hasRefreshToken: false,
     headerNames: [],
     browserStorageNames: [],
     requestShapes: {},

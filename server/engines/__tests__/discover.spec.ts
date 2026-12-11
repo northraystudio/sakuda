@@ -33,12 +33,15 @@ const site: SiteWithHeaders = {
   nucleiMaxMinutes: null,
   nucleiConcurrency: null,
   authCheckPath: null,
+  tokenRefresh: null,
+  hasRefreshToken: false,
   requestShapes: {},
   secretExpiries: {},
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
   headers: [],
   browserStorage: [],
+  refreshToken: null,
 }
 
 const input: DiscoverInput = {

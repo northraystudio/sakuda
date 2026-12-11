@@ -7,7 +7,8 @@ import { join } from 'node:path'
  * work dir — `-autorun`/`-configfile` paths may be container paths that
  * don't exist on the test host), records its own argv and the env vars
  * runZap sets, records the `replacer.conf` file mode when present (0600 is
- * asserted by the caller), and copies `fixturePath` to `report.json` unless
+ * asserted by the caller), keeps copies of `replacer.conf` and the live auth
+ * header file as seen mid-run, and copies `fixturePath` to `report.json` unless
  * `FAKE_ZAP_NO_REPORT=1` is set in the test process's env (inherited by the
  * spawned child). `outputFile` lets discovery specs have it produce the
  * site-tree dump instead of a report; `extraOutputs` (output file name →
@@ -40,6 +41,13 @@ if (fs.existsSync(confFile)) {
     path.join(hostWorkDir, 'conf-mode.json'),
     String(fs.statSync(confFile).mode & 0o777),
   )
+}
+// Copies of the secret files as they were while ZAP ran (runZap removes the
+// originals afterwards), so a spec can assert what ZAP was given.
+if (fs.existsSync(confFile)) fs.copyFileSync(confFile, path.join(hostWorkDir, 'replacer-seen.conf'))
+const liveAuthFile = path.join(hostWorkDir, 'live-auth.json')
+if (fs.existsSync(liveAuthFile)) {
+  fs.copyFileSync(liveAuthFile, path.join(hostWorkDir, 'live-auth-seen.json'))
 }
 const secretFile = path.join(hostWorkDir, 'browser-storage.js')
 if (fs.existsSync(secretFile)) {

@@ -12,7 +12,8 @@ import { parseEnv, type Env } from '../../config/env'
 import { createSiteCipher, DecryptError } from '../../domain/headerCipher'
 import { EngineError, type EngineOutput, type EngineRunner } from '../../engines/types'
 import { logger } from '../../lib/logger'
-import { createSite, type SiteServiceDeps } from '../siteService'
+import { createSite, loadSiteWithHeaders, type SiteServiceDeps } from '../siteService'
+import type { TokenRefreshSend } from '../tokenRefresher'
 import type { AuthCheckSend } from '../authWatch'
 import { createScan } from '../scanService'
 import { runScan, USER_CANCEL_REASON, type ScanRunnerDeps } from '../scanRunner'
@@ -472,5 +473,137 @@ describe('runScan', () => {
       expect(nuclei).not.toHaveBeenCalled()
       expect(db.select().from(findings).where(eq(findings.scanId, scan.id)).all()).toHaveLength(1)
     })
+  })
+})
+
+describe('runScan with token refresh', () => {
+  const withRefresh = SiteInputSchema.parse({
+    ...base,
+    headers: [
+      { name: 'Authorization', value: 'Bearer old' },
+      { name: 'Cookie', value: 'sid=1' },
+    ],
+    tokenRefresh: { path: '/auth/refresh' },
+    refreshToken: 'rt-0',
+  })
+
+  /** A refresh endpoint that hands out at-1, at-2, … and rotates rt-N. */
+  function counting(): TokenRefreshSend {
+    let i = 0
+    return vi.fn<TokenRefreshSend>(async () => {
+      i++
+      return { status: 200, json: { accessToken: `at-${i}`, refreshToken: `rt-${i}` } }
+    })
+  }
+
+  function recordingRunner(seen: { headers: string[]; live: string | undefined }[]): EngineRunner {
+    return vi.fn<EngineRunner>(async (input) => {
+      seen.push({
+        headers: input.site.headers.map((h) => `${h.name}: ${h.value}`),
+        live: input.liveAuth?.headerName,
+      })
+      return successOutput()
+    })
+  }
+
+  it('refreshes at scan start and before each later engine, and hands engines the fresh header', async () => {
+    const site = createSite(siteDeps, withRefresh)
+    const scan = createScan(db, { now, id }, site.id, ['nuclei', 'zap-fe'])
+    const seen: { headers: string[]; live: string | undefined }[] = []
+    const send = counting()
+    const deps = {
+      ...makeDeps({ nuclei: recordingRunner(seen), 'zap-fe': recordingRunner(seen) }),
+      tokenRefreshSend: send,
+    }
+
+    await runScan(deps, scan.id, new AbortController().signal)
+
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(send).mock.calls.map((c) => c[1])).toEqual([
+      '{"refreshToken":"rt-0"}',
+      '{"refreshToken":"rt-1"}',
+    ])
+    expect(seen.map((s) => s.headers[0])).toEqual([
+      'Authorization: Bearer at-1',
+      'Authorization: Bearer at-2',
+    ])
+    expect(seen.every((s) => s.headers[1] === 'Cookie: sid=1')).toBe(true)
+    expect(seen.every((s) => s.live === 'Authorization')).toBe(true)
+
+    const row = db.select().from(scans).where(eq(scans.id, scan.id)).get()
+    expect(row?.status).toBe('done')
+    expect(row?.tokenRefresh).toMatchObject({
+      succeeded: 2,
+      failed: 0,
+      lastReason: 'engine-start',
+      lastError: null,
+    })
+    // The next scan starts from the latest tokens.
+    const stored = loadSiteWithHeaders(siteDeps, site.id)
+    expect(stored?.headers[0]?.value).toBe('Bearer at-2')
+    expect(stored?.refreshToken).toBe('rt-2')
+  })
+
+  it('runs on with the old headers when a refresh fails, and records why', async () => {
+    const site = createSite(siteDeps, withRefresh)
+    const scan = createScan(db, { now, id }, site.id, ['nuclei'])
+    const seen: { headers: string[]; live: string | undefined }[] = []
+    const deps = {
+      ...makeDeps({ nuclei: recordingRunner(seen) }),
+      tokenRefreshSend: vi.fn<TokenRefreshSend>(async () => ({ status: 401, json: {} })),
+    }
+
+    await runScan(deps, scan.id, new AbortController().signal)
+
+    expect(seen[0]?.headers[0]).toBe('Authorization: Bearer old')
+    const row = db.select().from(scans).where(eq(scans.id, scan.id)).get()
+    expect(row?.status).toBe('done')
+    expect(row?.tokenRefresh?.failed).toBe(1)
+    expect(row?.tokenRefresh?.lastError).toContain('answered 401')
+    expect(JSON.stringify(row?.tokenRefresh)).not.toContain('rt-0')
+  })
+
+  it('wins a rejected login back with a refresh instead of recording it lost', async () => {
+    const site = createSite(siteDeps, { ...withRefresh, authCheckPath: '/me' })
+    const scan = createScan(db, { now, id }, site.id, ['nuclei'])
+    // Only at-2 is accepted: the scan-start refresh's at-1 is rejected.
+    const check = vi.fn<AuthCheckSend>(async (_url, headers) => ({
+      status: headers.some((h) => h.value === 'Bearer at-2') ? 200 : 401,
+      bodyHead: null,
+    }))
+    const deps: ScanRunnerDeps = {
+      ...makeDeps({
+        nuclei: vi.fn<EngineRunner>(async () => {
+          await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(2), {
+            timeout: 2000,
+            interval: 5,
+          })
+          return successOutput()
+        }),
+      }),
+      authCheck: { send: check, intervalMs: 60_000 },
+      tokenRefreshSend: counting(),
+    }
+
+    await runScan(deps, scan.id, new AbortController().signal)
+
+    const row = db.select().from(scans).where(eq(scans.id, scan.id)).get()
+    expect(row?.authLost).toBeNull()
+    expect(row?.tokenRefresh).toMatchObject({ succeeded: 2, lastReason: 'login-rejected' })
+  })
+
+  it('leaves sites without token refresh as before', async () => {
+    const site = createSite(siteDeps, base)
+    const scan = createScan(db, { now, id }, site.id, ['nuclei'])
+    const seen: { headers: string[]; live: string | undefined }[] = []
+    const send = vi.fn<TokenRefreshSend>()
+    await runScan(
+      { ...makeDeps({ nuclei: recordingRunner(seen) }), tokenRefreshSend: send },
+      scan.id,
+      new AbortController().signal,
+    )
+    expect(send).not.toHaveBeenCalled()
+    expect(seen[0]?.live).toBeUndefined()
+    expect(db.select().from(scans).where(eq(scans.id, scan.id)).get()?.tokenRefresh).toBeNull()
   })
 })

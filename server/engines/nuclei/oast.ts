@@ -107,6 +107,16 @@ function describeFetchError(err: unknown): string {
  * never on argv. httpx keeps the shared headers file, which has no token.
  * With no token, nuclei reads the shared headers file (or nothing).
  */
+/** The nuclei-only `-config` document (headers + self-hosted interactsh
+ * token), or null when there is no token and the shared headers file does. */
+export function nucleiConfigJson(headers: Header[], oast: OastConfig): string | null {
+  if (oast.mode !== 'self-hosted' || oast.token === undefined) return null
+  return JSON.stringify({
+    ...(headers.length > 0 ? { header: headerLines(headers) } : {}),
+    'interactsh-token': oast.token,
+  })
+}
+
 export async function withNucleiConfig<T>(
   path: string,
   headers: Header[],
@@ -114,12 +124,9 @@ export async function withNucleiConfig<T>(
   headersConfigFile: string | null,
   fn: (nucleiConfigFile: string | null) => Promise<T>,
 ): Promise<T> {
-  if (oast.mode !== 'self-hosted' || oast.token === undefined) return fn(headersConfigFile)
-  const config = {
-    ...(headers.length > 0 ? { header: headerLines(headers) } : {}),
-    'interactsh-token': oast.token,
-  }
-  await writeSecretFile(path, JSON.stringify(config))
+  const config = nucleiConfigJson(headers, oast)
+  if (config === null) return fn(headersConfigFile)
+  await writeSecretFile(path, config)
   try {
     return await fn(path)
   } finally {

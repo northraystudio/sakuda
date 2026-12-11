@@ -21,10 +21,11 @@ import {
   listSites,
   loadSiteWithHeaders,
   removeSiteTarget,
+  storeRefreshedTokens,
   updateSite,
   type SiteServiceDeps,
 } from '../siteService'
-import { SiteInputSchema } from '#shared/schemas/site'
+import { SiteInputSchema, SiteUpdateSchema } from '#shared/schemas/site'
 
 const migrationsFolder = fileURLToPath(new URL('../../db/migrations', import.meta.url))
 const base = SiteInputSchema.parse({
@@ -527,5 +528,101 @@ describe('siteService', () => {
       })
       expect(Object.keys(kept.requestShapes)).toEqual(['POST|front|/rest/user/login'])
     })
+  })
+})
+
+describe('siteService token refresh', () => {
+  const tokenRefresh = { path: '/auth/refresh' }
+  const withRefresh = SiteInputSchema.parse({
+    ...base,
+    headers: [
+      { name: 'Authorization', value: 'Bearer old' },
+      { name: 'Cookie', value: 'sid=1' },
+    ],
+    tokenRefresh,
+    refreshToken: 'rt-secret',
+  })
+  const updateFrom = (site: ReturnType<typeof createSite>, patch: Record<string, unknown>) =>
+    SiteUpdateSchema.parse({ ...base, tokenRefresh: site.tokenRefresh, ...patch })
+
+  it('stores the refresh token encrypted and exposes only that one exists', () => {
+    const s = createSite(deps, withRefresh)
+    expect(s.hasRefreshToken).toBe(true)
+    expect(s.tokenRefresh?.path).toBe('/auth/refresh')
+    expect(JSON.stringify(s)).not.toContain('rt-secret')
+    expect(JSON.stringify(listSites(deps.db))).not.toContain('rt-secret')
+    expect(loadSiteWithHeaders(deps, s.id)?.refreshToken).toBe('rt-secret')
+  })
+
+  it('requires a refresh token with the config on create', () => {
+    expect(SiteInputSchema.safeParse({ ...base, tokenRefresh }).success).toBe(false)
+  })
+
+  it('keeps the stored refresh token when an update omits it, replaces it when sent', () => {
+    const s = createSite(deps, withRefresh)
+    updateSite(deps, s.id, updateFrom(s, { name: 'renamed' }))
+    expect(loadSiteWithHeaders(deps, s.id)?.refreshToken).toBe('rt-secret')
+    updateSite(deps, s.id, updateFrom(s, { refreshToken: 'rt-new' }))
+    expect(loadSiteWithHeaders(deps, s.id)?.refreshToken).toBe('rt-new')
+  })
+
+  it('drops the refresh token with the config', () => {
+    const s = createSite(deps, withRefresh)
+    const updated = updateSite(deps, s.id, updateFrom(s, { tokenRefresh: null }))
+    expect(updated.hasRefreshToken).toBe(false)
+    expect(loadSiteWithHeaders(deps, s.id)?.refreshToken).toBeNull()
+  })
+
+  it('rejects turning token refresh on without a refresh token (422)', () => {
+    const s = createSite(deps, base)
+    expect(() => updateSite(deps, s.id, updateFrom(s, { tokenRefresh }))).toThrow(
+      expect.objectContaining({ statusCode: 422, code: 'VALIDATION' }),
+    )
+  })
+
+  it('storeRefreshedTokens swaps one header, keeps the rest, rotates the token and its expiry', () => {
+    const s = createSite(deps, withRefresh)
+    const exp = Date.parse('2026-06-01T00:00:00Z') / 1000
+    const part = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url')
+    const access = `${part({ alg: 'none' })}.${part({ exp })}.`
+    expect(
+      storeRefreshedTokens(deps, s.id, {
+        header: { name: 'Authorization', value: `Bearer ${access}` },
+        refreshToken: 'rt-2',
+      }),
+    ).toBe(true)
+    const stored = loadSiteWithHeaders(deps, s.id)
+    expect(stored?.headers).toEqual([
+      { name: 'Authorization', value: `Bearer ${access}` },
+      { name: 'Cookie', value: 'sid=1' },
+    ])
+    expect(stored?.refreshToken).toBe('rt-2')
+    expect(stored?.secretExpiries['header:Authorization']).toBe('2026-06-01T00:00:00.000Z')
+
+    // Not rotated: the stored refresh token stays; an opaque token has no expiry.
+    storeRefreshedTokens(deps, s.id, {
+      header: { name: 'Authorization', value: 'Bearer opaque' },
+      refreshToken: null,
+    })
+    const again = loadSiteWithHeaders(deps, s.id)
+    expect(again?.refreshToken).toBe('rt-2')
+    expect(again?.secretExpiries['header:Authorization']).toBeUndefined()
+  })
+
+  it('storeRefreshedTokens adds a missing header and refuses a site without the config', () => {
+    const s = createSite(deps, { ...withRefresh, headers: [] })
+    storeRefreshedTokens(deps, s.id, {
+      header: { name: 'Authorization', value: 'Bearer a' },
+      refreshToken: null,
+    })
+    expect(getSite(deps.db, s.id)?.headerNames).toEqual(['Authorization'])
+    const plain = createSite(deps, base)
+    expect(
+      storeRefreshedTokens(deps, plain.id, {
+        header: { name: 'Authorization', value: 'Bearer a' },
+        refreshToken: null,
+      }),
+    ).toBe(false)
+    expect(getSite(deps.db, plain.id)?.headerNames).toEqual([])
   })
 })

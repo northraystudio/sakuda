@@ -155,6 +155,8 @@ describe('getScanProgress', () => {
           nucleiTags: [],
           openapiAllowedOrigins: [],
           authCheckPath: null,
+          tokenRefresh: null,
+          hasRefreshToken: false,
           headerNames: [],
           browserStorageNames: [],
           requestShapes: {},
