@@ -6,6 +6,7 @@ import { readFile, rm, stat } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
+import pino from 'pino'
 import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
 import { openDatabase, type Db } from '../../db/client'
@@ -216,7 +217,7 @@ describe('createTokenRefresher', () => {
   }
 
   function make(send: TokenRefreshSend, overrides = {}) {
-    const persist = vi.fn()
+    const persist = vi.fn(() => true)
     const events: TokenRefreshResultEvent[] = []
     const refresher = createTokenRefresher({
       site: site(overrides),
@@ -307,6 +308,28 @@ describe('createTokenRefresher', () => {
     })
     expect(await refresher?.refresh('scan-start')).toBe(true)
     expect(refresher?.headers()[0]?.value).toBe('Bearer at-2')
+    await refresher?.stop()
+  })
+
+  it('logs an error when the site no longer takes the refreshed tokens', async () => {
+    const lines: string[] = []
+    const captured = pino({ level: 'info' }, { write: (line: string) => void lines.push(line) })
+    const refresher = createTokenRefresher({
+      site: site(),
+      send: ok({ accessToken: 'at-2', refreshToken: 'rt-2' }),
+      persist: () => false,
+      logger: captured,
+      now: () => now,
+      onResult: () => {},
+    })
+    expect(await refresher?.refresh('scan-start')).toBe(true)
+    expect(refresher?.headers()[0]?.value).toBe('Bearer at-2')
+    // as: pino writes one JSON object per line with these two fields.
+    const errors = lines.map((l) => JSON.parse(l) as { level: number; msg: string })
+    expect(errors.filter((e) => e.level === 50).map((e) => e.msg)).toEqual([
+      expect.stringContaining('not stored'),
+    ])
+    expect(lines.join('\n')).not.toContain('rt-2')
     await refresher?.stop()
   })
 

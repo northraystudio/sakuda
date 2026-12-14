@@ -148,7 +148,9 @@ export interface TokenRefresherOptions {
   site: SiteWithHeaders
   send: TokenRefreshSend
   /** Stores the new tokens for later scans (see `storeRefreshedTokens`). */
-  persist: (tokens: RefreshedTokens) => void
+  /** Stores the tokens for the next scan; false when the site no longer has
+   * token refresh (changed or deleted mid-scan), so nothing was stored. */
+  persist: (tokens: RefreshedTokens) => boolean
   logger: Logger
   now: () => Date
   onResult: (event: TokenRefreshResultEvent) => void
@@ -233,7 +235,11 @@ export function createTokenRefresher(o: TokenRefresherOptions): TokenRefresher |
     // Persist first: a rotated refresh token that only lived in memory would
     // leave the next scan with a revoked one.
     try {
-      o.persist({ header: outcome.header, refreshToken: outcome.refreshToken })
+      if (!o.persist({ header: outcome.header, refreshToken: outcome.refreshToken }))
+        log.error(
+          { reason, refreshTokenRotated: outcome.refreshToken !== null },
+          'refreshed tokens not stored: the site no longer has token refresh; this scan uses them, and if the endpoint rotates refresh tokens, paste a fresh one in Edit site → Authentication',
+        )
     } catch (e) {
       log.error(
         { reason, err: e instanceof Error ? e.message : String(e) },
