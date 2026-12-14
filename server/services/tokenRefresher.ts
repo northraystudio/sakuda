@@ -351,7 +351,19 @@ export async function refreshSiteToken(
       refreshTokenRotated: false,
     }
   }
-  storeRefreshedTokens(deps.site, siteId, outcome)
+  if (!storeRefreshedTokens(deps.site, siteId, outcome)) {
+    // The site lost its token refresh (or was deleted) while the request was
+    // out. Saying "refreshed" would hide that a rotated refresh token is gone.
+    log.error(
+      { status: outcome.status, refreshTokenRotated: outcome.refreshToken !== null },
+      'token refreshed but not stored: the site no longer has token refresh',
+    )
+    throw new ServiceError(
+      409,
+      'TOKEN_REFRESH_NOT_SET',
+      `site ${siteId} lost its token refresh settings while refreshing, so the new tokens were not stored — if the endpoint rotates refresh tokens, paste a fresh one in Edit site → Authentication`,
+    )
+  }
   const accessTokenExpiresAt = jwtExpiry(outcome.header.value)
   const refreshTokenRotated = outcome.refreshToken !== null
   log.info({ status: outcome.status, accessTokenExpiresAt, refreshTokenRotated }, 'token refreshed')

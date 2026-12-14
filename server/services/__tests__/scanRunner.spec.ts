@@ -544,6 +544,32 @@ describe('runScan with token refresh', () => {
     expect(stored?.refreshToken).toBe('rt-2')
   })
 
+  it('stops waiting on an in-flight refresh as soon as the user cancels the scan', async () => {
+    const site = createSite(siteDeps, withRefresh)
+    const scan = createScan(db, { now, id }, site.id, ['nuclei'])
+    const ac = new AbortController()
+    const nuclei = vi.fn(async () => successOutput())
+    // An endpoint that never answers: only an abort ends the request.
+    const send = vi.fn<TokenRefreshSend>(
+      (_url, _body, _headers, signal) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('aborted')))
+          ac.abort(USER_CANCEL_REASON)
+        }),
+    )
+    const deps = { ...makeDeps({ nuclei }), tokenRefreshSend: send }
+
+    const started = Date.now()
+    await runScan(deps, scan.id, ac.signal)
+
+    // Well under the 10 s refresh timeout.
+    expect(Date.now() - started).toBeLessThan(2_000)
+    expect(nuclei).not.toHaveBeenCalled()
+    const row = db.select().from(scans).where(eq(scans.id, scan.id)).get()
+    expect(row?.status).toBe('failed')
+    expect(row?.error).toBe('cancelled by user')
+  })
+
   it('runs on with the old headers when a refresh fails, and records why', async () => {
     const site = createSite(siteDeps, withRefresh)
     const scan = createScan(db, { now, id }, site.id, ['nuclei'])

@@ -148,6 +148,11 @@ export async function runScan(
     const log = logger.child({ scanId, siteId: site.id })
     const cancelledByUser = (): boolean => signal.aborted && signal.reason === USER_CANCEL_REASON
     const refresher = startTokenRefresh(deps, scanId, site, log)
+    // A cancel or a shutdown must not wait out an in-flight refresh's timeout:
+    // stop() aborts the request, and every later refresh() resolves false.
+    const stopRefresher = (): void => void refresher?.stop()
+    if (signal.aborted) stopRefresher()
+    else signal.addEventListener('abort', stopRefresher, { once: true })
     await refresher?.refresh('scan-start')
     const authWatch: AuthWatch | null = startAuthWatch({
       site,

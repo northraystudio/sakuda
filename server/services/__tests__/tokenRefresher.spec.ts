@@ -7,7 +7,9 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { eq } from 'drizzle-orm'
 import { openDatabase, type Db } from '../../db/client'
+import { sites } from '../../db/schema'
 import { createSiteCipher } from '../../domain/headerCipher'
 import { logger } from '../../lib/logger'
 import { createScan } from '../scanService'
@@ -429,6 +431,19 @@ describe('refreshSiteToken', () => {
     const stored = loadSiteWithHeaders(deps, site.id)
     expect(stored?.headers).toEqual([{ name: 'Authorization', value: 'Bearer at-2' }])
     expect(stored?.refreshToken).toBe('rt-2')
+  })
+
+  it('does not answer success when the refreshed tokens could not be stored', async () => {
+    const site = createSite(deps, withRefresh)
+    // The token refresh settings are removed while the request is out.
+    const send = vi.fn<TokenRefreshSend>(async () => {
+      db.update(sites).set({ tokenRefresh: null }).where(eq(sites.id, site.id)).run()
+      return { status: 200, json: { accessToken: 'at-2', refreshToken: 'rt-2' } }
+    })
+    await expect(refreshSiteToken({ site: deps, send, logger }, site.id)).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'TOKEN_REFRESH_NOT_SET',
+    })
   })
 
   it('answers a failure without storing anything', async () => {
