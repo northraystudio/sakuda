@@ -58,6 +58,9 @@
       "esbuild",
       "unrs-resolver"
     ],
+    "overrides": {
+      "@mapbox/node-pre-gyp>tar": "^8.0.2"
+    },
     "auditConfig": {
       "ignoreGhsas": [
         "GHSA-fc5q-39xc-vjpf"
