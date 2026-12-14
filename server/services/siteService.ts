@@ -8,7 +8,8 @@ import { jwtExpiry, resolveSecretExpiries, type SecretExpiryEntry } from '../dom
 import { toSitePublic } from '../domain/siteView'
 import { parseNucleiPathLines, targetLineKey } from '#shared/utils/nucleiPaths'
 import { mergeTargetLines, removeTargetLine } from '#shared/utils/targetLines'
-import { secretKey } from '#shared/utils/secretExpiry'
+import { secretKey, withoutHeaderExpiry } from '#shared/utils/secretExpiry'
+import { sameHeaderName } from '#shared/utils/headerName'
 import type { Logger } from '../lib/logger'
 import { ServiceError } from './errors'
 import { latestScanSummary } from './scanService'
@@ -277,7 +278,8 @@ export function storeRefreshedTokens(
   const stored = row.headersEnc ? deps.cipher.headers.open(row.headersEnc, siteId) : []
   const headers = upsertHeader(stored, tokens.header)
   const key = secretKey(tokens.header)
-  const { [key]: _old, ...otherExpiries } = row.secretExpiries
+  // Drop the old expiry under any letter case of the name, like upsertHeader.
+  const otherExpiries = withoutHeaderExpiry(row.secretExpiries, tokens.header.name)
   const expiry = jwtExpiry(tokens.header.value)
   deps.db
     .update(sites)
@@ -293,10 +295,11 @@ export function storeRefreshedTokens(
   return true
 }
 
-/** Replaces the header of the same name (exact match, like every header
- * merge here) in place, or appends it. */
+/** Replaces the header of the same name (compared case-insensitively, so a
+ * saved `authorization` is not kept next to a refreshed `Authorization`) in
+ * place, or appends it. */
 export function upsertHeader(headers: Header[], header: Header): Header[] {
-  const at = headers.findIndex((h) => h.name === header.name)
+  const at = headers.findIndex((h) => sameHeaderName(h.name, header.name))
   if (at === -1) return [...headers, header]
   return headers.map((h, i) => (i === at ? header : h))
 }

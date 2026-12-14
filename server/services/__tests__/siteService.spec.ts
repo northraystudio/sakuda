@@ -609,6 +609,37 @@ describe('siteService token refresh', () => {
     expect(again?.secretExpiries['header:Authorization']).toBeUndefined()
   })
 
+  it('storeRefreshedTokens replaces a header saved in other letter case instead of adding a second one', () => {
+    const s = createSite(deps, {
+      ...withRefresh,
+      headers: [
+        { name: 'authorization', value: 'Bearer old' },
+        { name: 'Cookie', value: 'sid=1' },
+      ],
+    })
+    // An earlier refresh recorded the expiry under the saved, lower-case name.
+    const part = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url')
+    const access = `${part({ alg: 'none' })}.${part({ exp: 1_800_000_000 })}.`
+    storeRefreshedTokens(deps, s.id, {
+      header: { name: 'authorization', value: `Bearer ${access}` },
+      refreshToken: null,
+    })
+    expect(Object.keys(loadSiteWithHeaders(deps, s.id)?.secretExpiries ?? {})).toEqual([
+      'header:authorization',
+    ])
+
+    storeRefreshedTokens(deps, s.id, {
+      header: { name: 'Authorization', value: 'Bearer new' },
+      refreshToken: null,
+    })
+    const stored = loadSiteWithHeaders(deps, s.id)
+    expect(stored?.headers).toEqual([
+      { name: 'Authorization', value: 'Bearer new' },
+      { name: 'Cookie', value: 'sid=1' },
+    ])
+    expect(stored?.secretExpiries).toEqual({})
+  })
+
   it('storeRefreshedTokens adds a missing header and refuses a site without the config', () => {
     const s = createSite(deps, { ...withRefresh, headers: [] })
     storeRefreshedTokens(deps, s.id, {

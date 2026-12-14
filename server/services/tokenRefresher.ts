@@ -22,6 +22,7 @@ import {
   type SiteWithHeaders,
 } from './siteService'
 import type { Header } from '#shared/schemas/headers'
+import { sameHeaderName } from '#shared/utils/headerName'
 import type { TokenRefreshConfig } from '#shared/schemas/tokenRefresh'
 import type { TokenRefreshReason, TokenRefreshResult } from '#shared/types/api'
 
@@ -105,7 +106,7 @@ export async function requestTokenRefresh(r: RefreshRequest): Promise<RefreshOut
     answer = await r.send(
       url,
       buildRefreshBody(config, r.refreshToken),
-      r.headers.filter((h) => h.name.toLowerCase() !== config.headerName.toLowerCase()),
+      r.headers.filter((h) => !sameHeaderName(h.name, config.headerName)),
       AbortSignal.any([r.signal, AbortSignal.timeout(TOKEN_REFRESH_TIMEOUT_MS)]),
     )
   } catch (e) {
@@ -192,7 +193,8 @@ export function createTokenRefresher(o: TokenRefresherOptions): TokenRefresher |
   const liveFiles = new Set<string>()
   const log = o.logger.child({ operation: 'tokenRefresh', path: config.path })
 
-  const current = (): Header | undefined => headers.find((h) => h.name === config.headerName)
+  const current = (): Header | undefined =>
+    headers.find((h) => sameHeaderName(h.name, config.headerName))
 
   const writeLive = async (path: string): Promise<void> => {
     const header = current()

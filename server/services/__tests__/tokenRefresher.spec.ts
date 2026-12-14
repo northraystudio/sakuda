@@ -359,6 +359,34 @@ describe('createTokenRefresher', () => {
     await refresher?.stop()
   })
 
+  it('treats a header saved in other letter case as the refreshed one', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const send = vi.fn<TokenRefreshSend>(async () => ({
+      status: 200,
+      json: { accessToken: 'at-2' },
+    }))
+    const { refresher } = make(send, {
+      headers: [
+        { name: 'authorization', value: `Bearer ${jwt(nowSec + 300)}` },
+        { name: 'Cookie', value: 'sid=1' },
+      ],
+    })
+    // The live file starts from the saved header, whatever its case.
+    const path = join(dir, 'zap', 'live-auth.json')
+    const release = await refresher!.liveHeaderFile(path)
+    expect(JSON.parse(await readFile(path, 'utf8')).value).toBe(`Bearer ${jwt(nowSec + 300)}`)
+    // The proactive refresh is scheduled from that header's expiry.
+    await vi.advanceTimersByTimeAsync(300_000 - 60_000)
+    expect(send).toHaveBeenCalledTimes(1)
+    // And the refreshed header replaces it rather than sitting next to it.
+    expect(refresher?.headers()).toEqual([
+      { name: 'Authorization', value: 'Bearer at-2' },
+      { name: 'Cookie', value: 'sid=1' },
+    ])
+    await release()
+    await refresher?.stop()
+  })
+
   it('stops refreshing once stopped', async () => {
     const send = ok({ accessToken: 'at' })
     const { refresher } = make(send)

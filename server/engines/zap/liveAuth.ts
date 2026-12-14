@@ -4,6 +4,7 @@ import type { LiveAuth } from '../types'
 import type { ZapStandaloneScript } from './plan'
 import { zapPath } from './runZap'
 import type { Header } from '#shared/schemas/headers'
+import { sameHeaderName } from '#shared/utils/headerName'
 
 /**
  * Live auth header for a ZAP run (token refresh): ZAP runs in `-cmd` mode,
@@ -71,9 +72,8 @@ export function zapLiveAuth(
   workDir: string,
 ): ZapLiveAuth {
   if (!liveAuth) return { replacerHeaders: headers, extraFiles: {}, around: (fn) => fn() }
-  const live = liveAuth.headerName.toLowerCase()
   return {
-    replacerHeaders: headers.filter((h) => h.name.toLowerCase() !== live),
+    replacerHeaders: headers.filter((h) => !sameHeaderName(h.name, liveAuth.headerName)),
     script: {
       file: zapPath(env, workDir, LIVE_AUTH_SCRIPT_FILE),
       name: LIVE_AUTH_SCRIPT_NAME,

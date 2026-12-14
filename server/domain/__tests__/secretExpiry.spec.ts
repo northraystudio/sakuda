@@ -118,6 +118,16 @@ describe('expiriesBeforeScan', () => {
     'header:Cookie': '2026-01-01T00:00:00.000Z',
   }
 
+  it('drops the renewed header whatever its letter case', () => {
+    expect(
+      expiriesBeforeScan({
+        secretExpiries,
+        tokenRefresh: { headerName: 'authorization' },
+        hasRefreshToken: true,
+      }),
+    ).toEqual({ 'header:Cookie': '2026-01-01T00:00:00.000Z' })
+  })
+
   it('drops the header a token refresh renews', () => {
     expect(
       expiriesBeforeScan({
