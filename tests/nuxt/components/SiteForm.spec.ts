@@ -34,6 +34,8 @@ const editSite: SitePublic = {
   nucleiTags: [],
   openapiAllowedOrigins: [],
   authCheckPath: null,
+  tokenRefresh: null,
+  hasRefreshToken: false,
   headerNames: ['Authorization', 'X-Api-Key'],
   browserStorageNames: [],
   requestShapes: {},
@@ -1120,5 +1122,116 @@ describe('SiteForm', () => {
       expect(wrapper.find('[data-testid="capture-error"]').exists()).toBe(true)
       expect(inputElement(wrapper, '[data-testid="header-value-0"]').value).toBe('')
     })
+  })
+
+  it('submits a token refresh config with its refresh token, or null when off', async () => {
+    const wrapper = await mountSuspended(SiteForm, {
+      props: { submitting: false, errorMessage: null },
+    })
+    await wrapper.find('[data-testid="name"]').setValue('Example')
+    await wrapper.find('[data-testid="front-base-url"]').setValue('http://localhost:3000')
+    await wrapper.find('[data-testid="site-form"]').trigger('submit')
+    expect(emittedSubmit(wrapper).tokenRefresh).toBeNull()
+    expect(wrapper.find('[data-testid="token-refresh-path"]').exists()).toBe(false)
+
+    await wrapper.find('[data-testid="token-refresh-enabled"]').setValue(true)
+    await wrapper.find('[data-testid="token-refresh-path"]').setValue('/auth/refresh')
+    await wrapper.find('[data-testid="refresh-token"]').setValue('rt-1')
+    await wrapper.find('[data-testid="token-refresh-refresh-field"]').setValue('')
+    await wrapper.find('[data-testid="site-form"]').trigger('submit')
+    const events = wrapper.emitted('submit')
+    const last = SiteInputSchema.parse(events?.[events.length - 1]?.[0])
+    expect(last.tokenRefresh).toEqual({
+      path: '/auth/refresh',
+      requestField: 'refreshToken',
+      accessTokenField: 'accessToken',
+      refreshTokenField: null,
+      headerName: 'Authorization',
+      headerPrefix: 'Bearer ',
+    })
+    expect(last.refreshToken).toBe('rt-1')
+  })
+
+  it('keeps a stored refresh token when the field is left empty in edit mode', async () => {
+    const wrapper = await mountSuspended(SiteForm, {
+      props: {
+        submitting: false,
+        errorMessage: null,
+        initial: {
+          ...editSite,
+          nonLocalConfirmed: true,
+          tokenRefresh: {
+            path: 'api:/auth/refresh',
+            requestField: 'refresh_token',
+            accessTokenField: 'data.access',
+            refreshTokenField: 'data.refresh',
+            headerName: 'Authorization',
+            headerPrefix: 'Bearer ',
+          },
+          hasRefreshToken: true,
+          apiBaseUrl: 'http://localhost:8080',
+        },
+      },
+    })
+    expect(inputElement(wrapper, '[data-testid="token-refresh-request-field"]').value).toBe(
+      'refresh_token',
+    )
+    expect(wrapper.find('[data-testid="refresh-token"]').attributes('placeholder')).toContain(
+      'stored',
+    )
+    await wrapper.find('[data-testid="site-form"]').trigger('submit')
+    const payload = emittedUpdate(wrapper)
+    expect(payload.tokenRefresh?.accessTokenField).toBe('data.access')
+    expect('refreshToken' in payload).toBe(false)
+  })
+
+  it('Refresh now runs on a saved config and shows the outcome', async () => {
+    const runTokenRefresh = vi.fn(async () => ({
+      ok: false,
+      status: 401,
+      message: 'token refresh endpoint /auth/refresh answered 401',
+      accessTokenExpiresAt: null,
+      refreshTokenRotated: false,
+    }))
+    const wrapper = await mountSuspended(SiteForm, {
+      props: {
+        submitting: false,
+        errorMessage: null,
+        runTokenRefresh,
+        initial: {
+          ...editSite,
+          tokenRefresh: {
+            path: '/auth/refresh',
+            requestField: 'refreshToken',
+            accessTokenField: 'accessToken',
+            refreshTokenField: 'refreshToken',
+            headerName: 'Authorization',
+            headerPrefix: 'Bearer ',
+          },
+          hasRefreshToken: true,
+        },
+      },
+    })
+    await wrapper.find('[data-testid="token-refresh-run"]').trigger('click')
+    await vi.waitFor(() =>
+      expect(wrapper.find('[data-testid="token-refresh-result"]').exists()).toBe(true),
+    )
+    expect(runTokenRefresh).toHaveBeenCalledTimes(1)
+    const result = wrapper.find('[data-testid="token-refresh-result"]')
+    expect(result.text()).toContain('answered 401')
+    expect(result.classes()).toContain('border-sale')
+  })
+
+  it('offers Refresh now only once a config is saved', async () => {
+    const wrapper = await mountSuspended(SiteForm, {
+      props: {
+        submitting: false,
+        errorMessage: null,
+        initial: editSite,
+        runTokenRefresh: vi.fn(),
+      },
+    })
+    await wrapper.find('[data-testid="token-refresh-enabled"]').setValue(true)
+    expect(buttonElement(wrapper, '[data-testid="token-refresh-run"]').disabled).toBe(true)
   })
 })

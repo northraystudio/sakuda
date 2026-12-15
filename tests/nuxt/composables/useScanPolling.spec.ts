@@ -18,6 +18,7 @@ function scanFixture(overrides: Partial<ScanDetail> = {}): ScanDetail {
     error: null,
     authLost: null,
     blockedBeforeApp: null,
+    tokenRefresh: null,
     counts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
     siteName: 'Example',
     siteSnapshot: {
@@ -43,6 +44,8 @@ function scanFixture(overrides: Partial<ScanDetail> = {}): ScanDetail {
       nucleiTags: [],
       openapiAllowedOrigins: [],
       authCheckPath: null,
+      tokenRefresh: null,
+      hasRefreshToken: false,
       headerNames: [],
       browserStorageNames: [],
       requestShapes: {},

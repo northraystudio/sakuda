@@ -22,6 +22,7 @@ export function toScanSummary(row: ScanRow, counts: SeverityCounts): ScanSummary
     error: row.error,
     authLost: row.authLost ?? null,
     blockedBeforeApp: row.blockedBeforeApp ?? null,
+    tokenRefresh: row.tokenRefresh ?? null,
     counts,
   }
 }
@@ -110,6 +111,7 @@ export function createScan(
     error: null,
     authLost: null,
     blockedBeforeApp: null,
+    tokenRefresh: null,
     createdAt,
     startedAt: null,
     finishedAt: null,

@@ -18,6 +18,9 @@ export type SiteTemplate = Omit<
   | 'browserStorageNames'
   | 'secretExpiries'
   | 'requiresConfirmation'
+  // Juice Shop's login has no refresh endpoint; a seeded site keeps none.
+  | 'tokenRefresh'
+  | 'hasRefreshToken'
 >
 
 /** The fields `POST /api/sites` and `PUT /api/sites/:id` accept, read off a

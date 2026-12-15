@@ -167,3 +167,54 @@ describe('fetchAuthStatus (#79)', () => {
     )
   })
 })
+
+describe('startAuthWatch with a token refresh (recover)', () => {
+  function watchWithRecover(send: AuthCheckSend, recover: () => Promise<boolean>) {
+    const lost: ScanAuthLost[] = []
+    let headers = [{ name: 'Authorization', value: 'Bearer old' }]
+    const w = startAuthWatch({
+      site: siteWith('/me'),
+      config: { send, intervalMs: 5 },
+      logger,
+      now,
+      onLost: (l) => lost.push(l),
+      headers: () => headers,
+      recover: async () => {
+        const ok = await recover()
+        if (ok) headers = [{ name: 'Authorization', value: 'Bearer new' }]
+        return ok
+      },
+    })
+    return { w, lost }
+  }
+
+  it('refreshes on a 401 and re-checks with the new headers before calling the login lost', async () => {
+    const send = answering(401, 200)
+    const recover = vi.fn(async () => true)
+    const { w, lost } = watchWithRecover(send, recover)
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3), { timeout: 2000, interval: 5 })
+    await w?.stop()
+    expect(recover).toHaveBeenCalledTimes(1)
+    expect(lost).toEqual([])
+    const sent = vi.mocked(send).mock.calls.map((c) => c[1][0]?.value)
+    expect(sent.slice(0, 2)).toEqual(['Bearer old', 'Bearer new'])
+  })
+
+  it('records the login lost when the refresh fails', async () => {
+    const send = answering(401)
+    const { w, lost } = watchWithRecover(send, async () => false)
+    await vi.waitFor(() => expect(lost).toHaveLength(1), { timeout: 2000, interval: 5 })
+    await w?.stop()
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it('records the login lost when the re-check after a refresh is still rejected', async () => {
+    const send = answering(401, 401)
+    const recover = vi.fn(async () => true)
+    const { w, lost } = watchWithRecover(send, recover)
+    await vi.waitFor(() => expect(lost).toHaveLength(1), { timeout: 2000, interval: 5 })
+    await w?.stop()
+    expect(recover).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenCalledTimes(2)
+  })
+})

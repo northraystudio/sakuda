@@ -14,6 +14,7 @@ import type {
   RiskTag,
   SitePublic,
   SiteSecrets,
+  TokenRefreshResult,
 } from '#shared/types/api'
 import { NUCLEI_TAG_CHOICES } from '#shared/types/api'
 import { parseSeedPathLines } from '#shared/utils/seedPaths'
@@ -37,6 +38,8 @@ const props = defineProps<{
   /** Sends the login check once with the values being edited (#74). The
    * page decides the route (new site vs. stored site). */
   checkAuth?: (input: AuthCheckInput) => Promise<AuthCheckResult>
+  /** Runs one token refresh with the saved settings; edit mode only. */
+  runTokenRefresh?: () => Promise<TokenRefreshResult>
 }>()
 
 /** In create mode every header row carries its value, so the payload is
@@ -84,6 +87,20 @@ const form = reactive({
   openapiAllowedOrigins: (props.initial?.openapiAllowedOrigins ?? []).join('\n'),
   // '' = no auth check during scans (#74).
   authCheckPath: props.initial?.authCheckPath ?? '',
+  // Token refresh (JSON → JSON); the defaults match the schema's.
+  tokenRefreshEnabled: props.initial?.tokenRefresh != null,
+  tokenRefreshPath: props.initial?.tokenRefresh?.path ?? '',
+  tokenRefreshRequestField: props.initial?.tokenRefresh?.requestField ?? 'refreshToken',
+  tokenRefreshAccessTokenField: props.initial?.tokenRefresh?.accessTokenField ?? 'accessToken',
+  // '' = the endpoint does not rotate the refresh token.
+  tokenRefreshRefreshTokenField:
+    props.initial?.tokenRefresh === undefined || props.initial.tokenRefresh === null
+      ? 'refreshToken'
+      : (props.initial.tokenRefresh.refreshTokenField ?? ''),
+  tokenRefreshHeaderName: props.initial?.tokenRefresh?.headerName ?? 'Authorization',
+  tokenRefreshHeaderPrefix: props.initial?.tokenRefresh?.headerPrefix ?? 'Bearer ',
+  // Write-only: '' keeps the stored refresh token.
+  refreshToken: '',
 })
 
 // Target paths has a second writer on the Edit page: the discovery panel in
@@ -355,6 +372,34 @@ async function runAuthCheck() {
   }
 }
 
+// Refresh now: one refresh with the saved settings, stored on success. The
+// unsaved form may differ, so the button is only offered for a saved config.
+const tokenRefreshBusy = ref(false)
+const tokenRefreshResult = ref<TokenRefreshResult | null>(null)
+const tokenRefreshError = ref<string | null>(null)
+const canRunTokenRefresh = computed(
+  () => !!props.runTokenRefresh && !!props.initial?.tokenRefresh && props.initial.hasRefreshToken,
+)
+
+async function runTokenRefreshNow() {
+  if (!props.runTokenRefresh || !canRunTokenRefresh.value) return
+  tokenRefreshBusy.value = true
+  tokenRefreshResult.value = null
+  tokenRefreshError.value = null
+  try {
+    tokenRefreshResult.value = await props.runTokenRefresh()
+  } catch (err) {
+    tokenRefreshError.value = toApiErrorMessage(err)
+  } finally {
+    tokenRefreshBusy.value = false
+  }
+}
+
+const tokenRefreshExpiry = computed(() => {
+  const at = tokenRefreshResult.value?.accessTokenExpiresAt
+  return at ? new Date(at).toLocaleString() : null
+})
+
 /** Plain-language verdict per outcome; the color comes from the class. */
 const authCheckView = computed(() => {
   const r = authCheckResult.value
@@ -554,9 +599,22 @@ function buildPayload(): SiteUpdateInput {
       .map((line) => line.trim())
       .filter((line) => line !== ''),
     authCheckPath: emptyToNull(form.authCheckPath),
+    tokenRefresh: form.tokenRefreshEnabled
+      ? {
+          path: form.tokenRefreshPath.trim(),
+          requestField: form.tokenRefreshRequestField.trim(),
+          accessTokenField: form.tokenRefreshAccessTokenField.trim(),
+          refreshTokenField: emptyToNull(form.tokenRefreshRefreshTokenField.trim()),
+          headerName: form.tokenRefreshHeaderName.trim(),
+          headerPrefix: form.tokenRefreshHeaderPrefix,
+        }
+      : null,
   }
   return {
     ...base,
+    ...(form.tokenRefreshEnabled && form.refreshToken !== ''
+      ? { refreshToken: form.refreshToken }
+      : {}),
     headers: headerRows.map(toHeaderPatch).filter((h) => h !== null),
     browserStorage: storageRows.map(toStoragePatch).filter((s) => s !== null),
   }
@@ -929,6 +987,174 @@ function handleSubmit() {
           <code class="font-mono">api:</code> to use the API base URL. Leave empty to skip the
           check.
         </p>
+      </div>
+
+      <div class="flex flex-col gap-4" data-testid="token-refresh">
+        <div class="flex items-start gap-3">
+          <input
+            id="site-token-refresh-enabled"
+            v-model="form.tokenRefreshEnabled"
+            data-testid="token-refresh-enabled"
+            type="checkbox"
+            class="mt-1"
+          />
+          <label for="site-token-refresh-enabled" class="text-caption-md font-medium text-ink"
+            >Refresh the access token during scans
+            <span class="text-mute">(optional, JSON refresh API)</span></label
+          >
+        </div>
+        <p class="text-caption-sm text-mute">
+          For an access token that expires before a scan ends. sakuda POSTs
+          <code class="font-mono">{"&lt;request field&gt;": "&lt;refresh token&gt;"}</code> to the
+          refresh path at scan start, before each engine, shortly before a JWT access token expires
+          and when the login check answers 401/403. The new access token replaces the header below
+          (ZAP picks it up mid-run, nuclei before each of its phases, Dalfox at its start), and a
+          rotated refresh token is stored for the next scan. Add the refresh path to Exclude paths
+          so the engines do not call it themselves.
+        </p>
+        <template v-if="form.tokenRefreshEnabled">
+          <div class="flex flex-col gap-2">
+            <label for="site-token-refresh-path" class="text-caption-md font-medium text-ink"
+              >Refresh path <span class="text-sale">*</span></label
+            >
+            <input
+              id="site-token-refresh-path"
+              v-model="form.tokenRefreshPath"
+              data-testid="token-refresh-path"
+              type="text"
+              placeholder="api:/auth/refresh"
+              class="input-pill"
+            />
+          </div>
+          <div class="flex flex-col gap-2">
+            <label for="site-refresh-token" class="text-caption-md font-medium text-ink"
+              >Refresh token
+              <span v-if="!initial?.hasRefreshToken" class="text-sale">*</span></label
+            >
+            <input
+              id="site-refresh-token"
+              v-model="form.refreshToken"
+              data-testid="refresh-token"
+              type="password"
+              autocomplete="off"
+              :placeholder="initial?.hasRefreshToken ? 'stored — leave empty to keep' : ''"
+              class="input-pill"
+            />
+          </div>
+          <div class="grid gap-4 sm:grid-cols-2">
+            <div class="flex flex-col gap-2">
+              <label
+                for="site-token-refresh-request-field"
+                class="text-caption-md font-medium text-ink"
+                >Request field</label
+              >
+              <input
+                id="site-token-refresh-request-field"
+                v-model="form.tokenRefreshRequestField"
+                data-testid="token-refresh-request-field"
+                type="text"
+                class="input-pill"
+              />
+            </div>
+            <div class="flex flex-col gap-2">
+              <label
+                for="site-token-refresh-access-field"
+                class="text-caption-md font-medium text-ink"
+                >Access token field (answer)</label
+              >
+              <input
+                id="site-token-refresh-access-field"
+                v-model="form.tokenRefreshAccessTokenField"
+                data-testid="token-refresh-access-field"
+                type="text"
+                class="input-pill"
+              />
+            </div>
+            <div class="flex flex-col gap-2">
+              <label
+                for="site-token-refresh-refresh-field"
+                class="text-caption-md font-medium text-ink"
+                >Refresh token field (answer)
+                <span class="text-mute">(empty = not rotated)</span></label
+              >
+              <input
+                id="site-token-refresh-refresh-field"
+                v-model="form.tokenRefreshRefreshTokenField"
+                data-testid="token-refresh-refresh-field"
+                type="text"
+                class="input-pill"
+              />
+            </div>
+            <div class="flex flex-col gap-2">
+              <label
+                for="site-token-refresh-header-name"
+                class="text-caption-md font-medium text-ink"
+                >Header to update</label
+              >
+              <input
+                id="site-token-refresh-header-name"
+                v-model="form.tokenRefreshHeaderName"
+                data-testid="token-refresh-header-name"
+                type="text"
+                class="input-pill"
+              />
+            </div>
+            <div class="flex flex-col gap-2">
+              <label
+                for="site-token-refresh-header-prefix"
+                class="text-caption-md font-medium text-ink"
+                >Header value prefix</label
+              >
+              <input
+                id="site-token-refresh-header-prefix"
+                v-model="form.tokenRefreshHeaderPrefix"
+                data-testid="token-refresh-header-prefix"
+                type="text"
+                class="input-pill font-mono"
+              />
+            </div>
+          </div>
+          <p class="text-caption-sm text-mute">
+            Fields are keys or dot paths into the JSON (<code class="font-mono"
+              >data.accessToken</code
+            >). The header becomes
+            <code class="font-mono">&lt;prefix&gt;&lt;access token&gt;</code>; the refresh request
+            carries every header above except this one.
+          </p>
+          <div v-if="runTokenRefresh" class="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              data-testid="token-refresh-run"
+              class="btn-secondary"
+              :disabled="!canRunTokenRefresh || tokenRefreshBusy"
+              @click="runTokenRefreshNow"
+            >
+              {{ tokenRefreshBusy ? 'Refreshing…' : 'Refresh now' }}
+            </button>
+            <span class="text-caption-sm text-mute"
+              >Uses the saved settings and stores the new tokens — save changes first.</span
+            >
+          </div>
+          <p
+            v-if="tokenRefreshResult"
+            data-testid="token-refresh-result"
+            role="status"
+            class="bg-soft-cloud text-caption-md border-l-4 px-4 py-2"
+            :class="tokenRefreshResult.ok ? 'border-success text-success' : 'border-sale text-sale'"
+          >
+            {{ tokenRefreshResult.message
+            }}<span v-if="tokenRefreshExpiry"> (access token expires {{ tokenRefreshExpiry }})</span
+            >.
+          </p>
+          <p
+            v-if="tokenRefreshError"
+            data-testid="token-refresh-error"
+            role="alert"
+            class="text-caption-sm text-sale"
+          >
+            {{ tokenRefreshError }}
+          </p>
+        </template>
       </div>
     </fieldset>
 

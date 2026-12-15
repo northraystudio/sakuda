@@ -36,6 +36,8 @@ function siteFixture(overrides: Partial<SitePublic> = {}): SitePublic {
     nucleiTags: [],
     openapiAllowedOrigins: [],
     authCheckPath: null,
+    tokenRefresh: null,
+    hasRefreshToken: false,
     headerNames: [],
     browserStorageNames: [],
     requestShapes: {},

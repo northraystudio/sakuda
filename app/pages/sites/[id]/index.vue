@@ -16,7 +16,11 @@ import { parseNucleiPathLines } from '#shared/utils/nucleiPaths'
 import { isActiveScanEnabled } from '#shared/utils/activeScan'
 import { ENGINE_LABELS, ENGINE_ORDER } from '#shared/utils/engines'
 import { formatTargetLine } from '#shared/utils/targetLines'
-import { findExpiryProblems, formatExpiryWarning } from '#shared/utils/secretExpiry'
+import {
+  expiriesBeforeScan,
+  findExpiryProblems,
+  formatExpiryWarning,
+} from '#shared/utils/secretExpiry'
 
 const route = useRoute()
 // `route.params.id` is `string | string[]` generically; this route only has
@@ -116,7 +120,9 @@ function selectedEngines(): Engine[] {
 /** Expired / soon-expiring auth secrets (#17), shown before Start scan so a
  * logged-out run is not misread. Evaluated against the time of render. */
 const authExpiryWarnings = computed(() =>
-  findExpiryProblems(site.value?.secretExpiries ?? {}, new Date()).map(formatExpiryWarning),
+  findExpiryProblems(site.value ? expiriesBeforeScan(site.value) : {}, new Date()).map(
+    formatExpiryWarning,
+  ),
 )
 
 async function handleStartScan() {

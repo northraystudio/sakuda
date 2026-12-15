@@ -6,6 +6,7 @@ import EngineRunPanel from '~/components/scan/EngineRunPanel.vue'
 import IntrusionProgress from '~/components/scan/IntrusionProgress.vue'
 import ScanProgress from '~/components/scan/ScanProgress.vue'
 import ScanStatusBadge from '~/components/scan/ScanStatusBadge.vue'
+import TokenRefreshNotice from '~/components/scan/TokenRefreshNotice.vue'
 import SeverityCountCards from '~/components/scan/SeverityCountCards.vue'
 import { finaleFor, type IntrusionOutcome } from '~/utils/intrusion/hud'
 
@@ -96,6 +97,11 @@ const totalCounts = computed(() => {
       :api-base-url="state.siteSnapshot.apiBaseUrl"
     />
     <AuthLostNotice v-if="state?.authLost" class="mb-4" :auth-lost="state.authLost" />
+    <TokenRefreshNotice
+      v-if="state?.tokenRefresh"
+      class="mb-4"
+      :token-refresh="state.tokenRefresh"
+    />
 
     <div
       v-if="!error && state?.status === 'running'"

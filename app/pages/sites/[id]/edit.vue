@@ -8,6 +8,7 @@ import type {
   CaptureStart,
   SitePublic,
   SiteSecrets,
+  TokenRefreshResult,
 } from '#shared/types/api'
 
 const route = useRoute()
@@ -51,6 +52,10 @@ function loadSecrets(): Promise<SiteSecrets> {
 const checkAuth = (input: AuthCheckInput) =>
   $fetch<AuthCheckResult>(`/api/sites/${siteId}/auth-check`, { method: 'POST', body: input })
 
+/** Refresh now: one token refresh with the saved settings. */
+const runTokenRefresh = () =>
+  $fetch<TokenRefreshResult>(`/api/sites/${siteId}/token-refresh`, { method: 'POST', body: {} })
+
 /** Auth capture through the host Chrome (#17); loopback-only routes. */
 const capture = {
   start: () =>
@@ -89,6 +94,7 @@ async function handleDelete() {
         :load-secrets="loadSecrets"
         :capture="capture"
         :check-auth="checkAuth"
+        :run-token-refresh="runTokenRefresh"
         @submit="handleSubmit"
       >
         <template #targets>

@@ -33,7 +33,11 @@ import {
 } from '#shared/types/api'
 import { ENGINES } from '#shared/utils/engines'
 import { isLocalUrl } from '#shared/utils/localHost'
-import { findExpiryProblems, formatExpiryWarning } from '#shared/utils/secretExpiry'
+import {
+  expiriesBeforeScan,
+  findExpiryProblems,
+  formatExpiryWarning,
+} from '#shared/utils/secretExpiry'
 
 export interface McpToolDeps {
   site: SiteServiceDeps
@@ -153,8 +157,9 @@ const SITE_FIELDS_NOTE =
   `listed template tags (${NUCLEI_TAG_CHOICES.join(', ')}); [] runs all. ` +
   'Confirming a non-local target ' +
   '(nonLocalConfirmed) and enabling active checks (allowMutatingRequests, ' +
-  'nucleiEnabledRiskTags) and allowing extra OpenAPI origins (openapiAllowedOrigins) ' +
-  'can only be done in the sakuda UI. authCheckPath ("/path", or "api:/path" for the API ' +
+  'nucleiEnabledRiskTags), allowing extra OpenAPI origins (openapiAllowedOrigins) and ' +
+  'token refresh (tokenRefresh, with its write-only refresh token) can only be done in the ' +
+  'sakuda UI. authCheckPath ("/path", or "api:/path" for the API ' +
   'base URL; null = off) is a page that answers 401/403 when logged out: scans poll it and ' +
   'record authLost on the scan when the login stops working — verify it with check_auth.'
 
@@ -196,6 +201,8 @@ function currentSettings(site: SitePublic): SiteUpdateInput {
     nucleiTags: site.nucleiTags,
     openapiAllowedOrigins: site.openapiAllowedOrigins,
     authCheckPath: site.authCheckPath,
+    // UI-only like the secrets: omitting refreshToken keeps the stored one.
+    tokenRefresh: site.tokenRefresh,
   }
 }
 
@@ -203,7 +210,7 @@ function currentSettings(site: SitePublic): SiteUpdateInput {
  * returning output we could not redact would be the leak this guards against. */
 function secretsFor(deps: McpToolDeps, siteId: string): SecretValue[] {
   const site = loadSiteWithHeaders(deps.site, siteId)
-  return site ? collectSecrets(site.headers, site.browserStorage) : []
+  return site ? collectSecrets(site.headers, site.browserStorage, site.refreshToken) : []
 }
 
 interface RevealOutcome {
@@ -537,7 +544,8 @@ export function createSakudaMcpServer(deps: McpToolDeps, ctx: McpRequestContext)
         const scan = createScan(db, { now: () => now, id: deps.site.id }, siteId, body.data.engines)
         // Same as the REST route: an expired login does not block the scan,
         // it is reported so the result is not misread (#17).
-        const problems = findExpiryProblems(getSite(db, siteId)?.secretExpiries ?? {}, now)
+        const site = getSite(db, siteId)
+        const problems = findExpiryProblems(site ? expiriesBeforeScan(site) : {}, now)
         if (problems.length > 0)
           logger.warn(
             { operation: 'mcp.start_scan', siteId, scanId: scan.id, secrets: problems },

@@ -6,7 +6,7 @@ import pino from 'pino'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseEnv, type Env } from '../../../config/env'
 import type { SiteWithHeaders } from '../../../services/siteService'
-import { EngineError } from '../../types'
+import { EngineError, type LiveAuth } from '../../types'
 import { NUCLEI_BASE_TAGS } from '../args'
 import { runNuclei } from '../index'
 
@@ -108,12 +108,15 @@ function baseSite(overrides: Partial<SiteWithHeaders> = {}): SiteWithHeaders {
     nucleiMaxMinutes: null,
     nucleiConcurrency: null,
     authCheckPath: null,
+    tokenRefresh: null,
+    hasRefreshToken: false,
     requestShapes: {},
     secretExpiries: {},
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
     headers: [],
     browserStorage: [],
+    refreshToken: null,
     ...overrides,
   }
 }
@@ -1199,5 +1202,84 @@ describe('runNuclei retained JSONL redaction (#43)', () => {
     const w = out.warnings.find((x) => x.startsWith('could not remove OAST correlation ids'))
     expect(w).toContain(jsonlPath)
     expect(JSON.stringify(out.warnings)).not.toContain(OAST_ID)
+  })
+})
+
+describe('runNuclei token refresh between phases', () => {
+  let tmp: string
+  const logger = pino({ level: 'silent' })
+
+  beforeEach(() => {
+    tmp = mkdtempSync(join(tmpdir(), 'sakuda-nuclei-refresh-'))
+  })
+
+  async function run(refreshOk: boolean) {
+    const fakeBin = writeFakeBin(tmp, 'fake-nuclei.js', FAKE_RECORD_ARGS)
+    const env: Env = parseEnv({
+      SAKUDA_ENCRYPTION_KEY: key,
+      SAKUDA_NUCLEI_BIN: fakeBin,
+      ...FAKE_HTTPX_ENV,
+      SAKUDA_DATA_DIR: tmp,
+      SAKUDA_NUCLEI_TEMPLATES: '/tpl/http',
+      SAKUDA_NUCLEI_DAST_TEMPLATES: '/tpl/dast',
+    })
+    let current = 'Bearer at-0'
+    let n = 0
+    const refresh = vi.fn<LiveAuth['refresh']>(async () => {
+      if (!refreshOk) return false
+      current = `Bearer at-${++n}`
+      return true
+    })
+    const liveAuth: LiveAuth = {
+      headerName: 'Authorization',
+      headers: () => [
+        { name: 'Authorization', value: current },
+        { name: 'Cookie', value: 'sid=1' },
+      ],
+      refresh,
+      liveHeaderFile: async () => async () => {},
+    }
+    const workDir = join(tmp, 'work')
+    await runNuclei({
+      scanId: 'scan-refresh',
+      engine: 'nuclei',
+      site: baseSite({
+        allowMutatingRequests: true,
+        nucleiPaths: '/search?q=\n/plain',
+        headers: liveAuth.headers(),
+        headerNames: ['Authorization', 'Cookie'],
+      }),
+      workDir,
+      env,
+      logger,
+      signal: new AbortController().signal,
+      liveAuth,
+    })
+    // as: the fake binary copies the -config JSON it was given
+    const seen = (output: string) =>
+      (
+        JSON.parse(readFileSync(join(workDir, `seen-headers-${output}.json`), 'utf8')) as {
+          header: string[]
+        }
+      ).header
+    return { refresh, seen, workDir }
+  }
+
+  it('refreshes before every nuclei phase but the first, and each phase reads the new token', async () => {
+    const { refresh, seen, workDir } = await run(true)
+    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(refresh).toHaveBeenCalledWith('phase-start')
+    expect(seen('dast-findings.jsonl')).toEqual(['Authorization: Bearer at-0', 'Cookie: sid=1'])
+    expect(seen('exposure-findings.jsonl')).toEqual(['Authorization: Bearer at-1', 'Cookie: sid=1'])
+    expect(seen('findings.jsonl')).toEqual(['Authorization: Bearer at-2', 'Cookie: sid=1'])
+    expect(statSync(join(workDir, 'seen-headers-findings.jsonl.json')).isFile()).toBe(true)
+    // The run-scoped headers file is still removed afterwards.
+    expect(existsSync(join(workDir, 'headers.json'))).toBe(false)
+    expect(existsSync(join(workDir, 'headers.json.tmp'))).toBe(false)
+  })
+
+  it('keeps the previous token when a refresh fails', async () => {
+    const { seen } = await run(false)
+    expect(seen('findings.jsonl')).toEqual(['Authorization: Bearer at-0', 'Cookie: sid=1'])
   })
 })

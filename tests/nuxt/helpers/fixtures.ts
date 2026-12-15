@@ -59,6 +59,7 @@ export function scanDetailFixture(overrides: Partial<ScanDetail> = {}): ScanDeta
     error: null,
     authLost: null,
     blockedBeforeApp: null,
+    tokenRefresh: null,
     counts: { critical: 1, high: 2, medium: 3, low: 4, info: 5 },
     siteName: 'Example',
     siteSnapshot: {
@@ -84,6 +85,8 @@ export function scanDetailFixture(overrides: Partial<ScanDetail> = {}): ScanDeta
       nucleiTags: [],
       openapiAllowedOrigins: [],
       authCheckPath: null,
+      tokenRefresh: null,
+      hasRefreshToken: false,
       headerNames: [],
       browserStorageNames: [],
       requestShapes: {},

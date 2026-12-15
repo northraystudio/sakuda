@@ -26,6 +26,8 @@ const site: SitePublic = {
   nucleiTags: [],
   openapiAllowedOrigins: [],
   authCheckPath: null,
+  tokenRefresh: null,
+  hasRefreshToken: false,
   headerNames: [],
   browserStorageNames: [],
   requestShapes: {},

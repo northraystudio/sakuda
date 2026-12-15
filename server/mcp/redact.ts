@@ -18,8 +18,13 @@ export const EVIDENCE_MAX_CHARS = 2000
 /** Every form in which a configured secret can come back from the target:
  * the whole header value, the credential after an auth scheme
  * (`Bearer <token>`), and each value inside a `Cookie` header. */
-export function collectSecrets(headers: Header[], storage: BrowserStorageItem[]): SecretValue[] {
+export function collectSecrets(
+  headers: Header[],
+  storage: BrowserStorageItem[],
+  refreshToken: string | null = null,
+): SecretValue[] {
   const secrets: SecretValue[] = []
+  if (refreshToken) secrets.push({ label: 'refreshToken', value: refreshToken })
   for (const h of headers) {
     const label = `header:${h.name}`
     secrets.push({ label, value: h.value })

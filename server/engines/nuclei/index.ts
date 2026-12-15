@@ -16,8 +16,8 @@ import { effectiveNucleiLimits } from '../../domain/nucleiLimits'
 import { countSkippedMethods, expandNucleiTargets } from '../../domain/nucleiTargets'
 import type { SeverityCounts } from '#shared/types/api'
 import { emptyCounts } from '#shared/utils/severity'
-import { withHeadersConfig } from '../headersConfig'
-import { writeSecretFile } from '../secretFile'
+import { headersConfigJson, withHeadersConfig } from '../headersConfig'
+import { replaceSecretFile, writeSecretFile } from '../secretFile'
 import { runCommand, type CommandResult } from '../runCommand'
 import {
   EngineError,
@@ -34,7 +34,13 @@ import {
   nucleiTagPlan,
 } from './args'
 import { probeTargets, type HttpxProbeMeta } from './httpx'
-import { oastServerLabel, probeOastServer, withNucleiConfig, type OastStatus } from './oast'
+import {
+  nucleiConfigJson,
+  oastServerLabel,
+  probeOastServer,
+  withNucleiConfig,
+  type OastStatus,
+} from './oast'
 import {
   normalizeNucleiLines,
   parseNucleiJsonl,
@@ -111,7 +117,7 @@ export const runNuclei: EngineRunner = (input) =>
   )
 
 async function runNucleiPhases(
-  { scanId, site, workDir, env, logger, signal }: EngineInput,
+  { scanId, site, workDir, env, logger, signal, liveAuth }: EngineInput,
   headersConfigFile: string | null,
   nucleiConfigFile: string | null,
 ): ReturnType<EngineRunner> {
@@ -236,6 +242,28 @@ async function runNucleiPhases(
     }
   }
 
+  // Token refresh between phases: each nuclei run reads its `-config` once at
+  // start, so a token refreshed before a phase reaches that whole phase. The
+  // first phase starts right after the engine-start refresh and skips it. A
+  // failed refresh or rewrite keeps the old file (the scan records why).
+  let nucleiRunsStarted = 0
+  const refreshBeforePhase = async (): Promise<void> => {
+    if (nucleiRunsStarted++ === 0 || !liveAuth || headersConfigFile === null) return
+    if (!(await liveAuth.refresh('phase-start'))) return
+    const headers = liveAuth.headers()
+    try {
+      await replaceSecretFile(headersConfigFile, headersConfigJson(headers, 'header'))
+      const nucleiConfig = nucleiConfigJson(headers, oast)
+      if (nucleiConfigFile !== null && nucleiConfig !== null)
+        await replaceSecretFile(nucleiConfigFile, nucleiConfig)
+    } catch (e) {
+      logger.error(
+        { scanId, engine: 'nuclei', err: e instanceof Error ? e.message : String(e) },
+        'could not rewrite the nuclei headers config after a token refresh; the phase uses the previous token',
+      )
+    }
+  }
+
   const unaliasFront = (u: string) =>
     restoreLoopbackHost(u, localAlias, new URL(site.frontBaseUrl).hostname)
 
@@ -342,6 +370,7 @@ async function runNucleiPhases(
       headersConfigFile: nucleiConfigFile,
       oast,
     })
+    await refreshBeforePhase()
     const phase = await runNucleiPhase({
       label: `nuclei-dast:${scanId}`,
       cmd: env.nuclei.bin,
@@ -384,6 +413,7 @@ async function runNucleiPhases(
         oast,
         excludeTags: riskExcludeTags(riskTags),
       })
+      await refreshBeforePhase()
       const phase = await runNucleiPhase({
         label: `nuclei-exposure:${scanId}`,
         cmd: env.nuclei.bin,
@@ -429,6 +459,7 @@ async function runNucleiPhases(
         oast,
         excludeTags: fullSignatureExcludeTags(riskExcludeTags(riskTags), priorityTags),
       })
+      await refreshBeforePhase()
       const phase = await runNucleiPhase({
         label: `nuclei:${scanId}`,
         cmd: env.nuclei.bin,
@@ -482,6 +513,7 @@ async function runNucleiPhases(
         headersConfigFile: nucleiConfigFile,
         oast,
       })
+      await refreshBeforePhase()
       const phase = await runNucleiPhase({
         label: `nuclei-openapi:${scanId}:${i}`,
         cmd: env.nuclei.bin,

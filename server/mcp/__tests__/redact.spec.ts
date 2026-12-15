@@ -83,3 +83,11 @@ describe('wrapUntrusted', () => {
     expect(w.truncated).toBe(true)
   })
 })
+
+describe('collectSecrets with a refresh token', () => {
+  it('redacts the stored refresh token too', () => {
+    const secrets = collectSecrets([], [], 'rt-very-secret-value')
+    expect(redactText('echo rt-very-secret-value', secrets)).not.toContain('rt-very-secret-value')
+    expect(secrets.map((s) => s.label)).toContain('refreshToken')
+  })
+})

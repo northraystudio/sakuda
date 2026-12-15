@@ -4,11 +4,12 @@ import { join } from 'node:path'
 import type { Db } from '../db/client'
 import { discoveries, scans, sites } from '../db/schema'
 import type { SiteCipher } from '../domain/headerCipher'
-import { resolveSecretExpiries, type SecretExpiryEntry } from '../domain/secretExpiry'
+import { jwtExpiry, resolveSecretExpiries, type SecretExpiryEntry } from '../domain/secretExpiry'
 import { toSitePublic } from '../domain/siteView'
 import { parseNucleiPathLines, targetLineKey } from '#shared/utils/nucleiPaths'
 import { mergeTargetLines, removeTargetLine } from '#shared/utils/targetLines'
-import { secretKey } from '#shared/utils/secretExpiry'
+import { secretKey, withoutHeaderExpiry } from '#shared/utils/secretExpiry'
+import { sameHeaderName } from '#shared/utils/headerName'
 import type { Logger } from '../lib/logger'
 import { ServiceError } from './errors'
 import { latestScanSummary } from './scanService'
@@ -39,6 +40,8 @@ export interface SiteServiceDeps {
 export interface SiteWithHeaders extends SitePublic {
   headers: Header[]
   browserStorage: BrowserStorageItem[]
+  /** The stored refresh token (see `tokenRefresh`); null → none. */
+  refreshToken: string | null
 }
 
 function sealHeaders(deps: SiteServiceDeps, siteId: string, headers: Header[]) {
@@ -71,12 +74,16 @@ export function getSite(db: Db, id: string): SitePublic | null {
 export function createSite(deps: SiteServiceDeps, input: SiteInput): SitePublic {
   const id = deps.id()
   const now = deps.now().toISOString()
-  const { headers = [], browserStorage = [], ...fields } = input
+  const { headers = [], browserStorage = [], refreshToken, ...fields } = input
   deps.db
     .insert(sites)
     .values({
       id,
       ...fields,
+      refreshTokenEnc:
+        fields.tokenRefresh && refreshToken
+          ? deps.cipher.refreshToken.seal(refreshToken, id)
+          : null,
       ...sealHeaders(deps, id, headers),
       ...sealBrowserStorage(deps, id, browserStorage),
       secretExpiries: resolveSecretExpiries(
@@ -176,8 +183,9 @@ export function updateSite(deps: SiteServiceDeps, id: string, input: SiteUpdateI
   const existing = deps.db.select().from(sites).where(eq(sites.id, id)).get()
   if (!existing) throw new ServiceError(404, 'SITE_NOT_FOUND', `site ${id} not found`)
   // Secrets are write-only: omitting the field keeps the stored set, [] clears it.
-  const { headers, browserStorage, ...fields } = input
+  const { headers, browserStorage, refreshToken, ...fields } = input
   const previousExpiries = existing.secretExpiries
+  const refreshTokenEnc = resolveRefreshTokenEnc(deps, existing, fields.tokenRefresh, refreshToken)
   const mergedHeaders =
     headers === undefined
       ? undefined
@@ -214,6 +222,7 @@ export function updateSite(deps: SiteServiceDeps, id: string, input: SiteUpdateI
       ...fields,
       ...sealed,
       ...sealedStorage,
+      refreshTokenEnc,
       secretExpiries,
       requestShapes,
       updatedAt: deps.now().toISOString(),
@@ -221,6 +230,78 @@ export function updateSite(deps: SiteServiceDeps, id: string, input: SiteUpdateI
     .where(eq(sites.id, id))
     .run()
   return getSiteOrThrow(deps.db, id)
+}
+
+/** The refresh token an update leaves stored: none without a token refresh
+ * config, a new value when one is sent, otherwise the stored one — and a
+ * config with neither is rejected, since a scan could not refresh with it. */
+function resolveRefreshTokenEnc(
+  deps: SiteServiceDeps,
+  existing: { id: string; refreshTokenEnc: Buffer | null },
+  tokenRefresh: SiteUpdateInput['tokenRefresh'],
+  refreshToken: string | undefined,
+): Buffer | null {
+  if (!tokenRefresh) return null
+  if (refreshToken !== undefined) return deps.cipher.refreshToken.seal(refreshToken, existing.id)
+  if (existing.refreshTokenEnc) return existing.refreshTokenEnc
+  throw new ServiceError(
+    422,
+    'VALIDATION',
+    'a refresh token is required when token refresh is configured — none is stored for this site',
+    { refreshToken: ['required'] },
+  )
+}
+
+/** What a successful token refresh leaves to store. */
+export interface RefreshedTokens {
+  /** The auth header carrying the new access token. */
+  header: Header
+  /** The rotated refresh token; null → the endpoint kept the old one. */
+  refreshToken: string | null
+}
+
+/**
+ * Stores the outcome of a token refresh so the next scan (and the edit form)
+ * starts from the fresh values: the one auth header is replaced (or added)
+ * in the stored set — other headers, possibly edited while the scan ran,
+ * are left as they are — the rotated refresh token replaces the old one,
+ * and the header's known expiry follows the new access token. Returns false
+ * when the site no longer exists or no longer has a token refresh.
+ */
+export function storeRefreshedTokens(
+  deps: SiteServiceDeps,
+  siteId: string,
+  tokens: RefreshedTokens,
+): boolean {
+  const row = deps.db.select().from(sites).where(eq(sites.id, siteId)).get()
+  if (!row?.tokenRefresh) return false
+  const stored = row.headersEnc ? deps.cipher.headers.open(row.headersEnc, siteId) : []
+  const headers = upsertHeader(stored, tokens.header)
+  const key = secretKey(tokens.header)
+  // Drop the old expiry under any letter case of the name, like upsertHeader.
+  const otherExpiries = withoutHeaderExpiry(row.secretExpiries, tokens.header.name)
+  const expiry = jwtExpiry(tokens.header.value)
+  deps.db
+    .update(sites)
+    .set({
+      ...sealHeaders(deps, siteId, headers),
+      ...(tokens.refreshToken !== null
+        ? { refreshTokenEnc: deps.cipher.refreshToken.seal(tokens.refreshToken, siteId) }
+        : {}),
+      secretExpiries: expiry ? { ...otherExpiries, [key]: expiry } : otherExpiries,
+    })
+    .where(eq(sites.id, siteId))
+    .run()
+  return true
+}
+
+/** Replaces the header of the same name (compared case-insensitively, so a
+ * saved `authorization` is not kept next to a refreshed `Authorization`) in
+ * place, or appends it. */
+export function upsertHeader(headers: Header[], header: Header): Header[] {
+  const at = headers.findIndex((h) => sameHeaderName(h.name, header.name))
+  if (at === -1) return [...headers, header]
+  return headers.map((h, i) => (i === at ? header : h))
 }
 
 /**
@@ -410,5 +491,8 @@ export function loadSiteWithHeaders(deps: SiteServiceDeps, id: string): SiteWith
     browserStorage: row.browserStorageEnc
       ? deps.cipher.browserStorage.open(row.browserStorageEnc, id)
       : [],
+    refreshToken: row.refreshTokenEnc
+      ? deps.cipher.refreshToken.open(row.refreshTokenEnc, id)
+      : null,
   }
 }
